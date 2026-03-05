@@ -19,6 +19,18 @@ const demoRisk = {
   recommended_amount: 25000000,
   recommended_rate: 11.0,
   recommended_tenure: 60,
+  decision_explanation:
+    'Approved based on strong capacity and capital scores despite moderate collateral coverage. ' +
+    'DSCR of 2.1× supports the recommended facility size.',
+  loan_limit_methodology:
+    'DSCR-based limit: ₹3.0 Cr (DSCR 2.1× at 11%). Revenue-based limit: ₹2.5 Cr (25% of annual revenue). ' +
+    'Final limit: conservative of the two.',
+  risk_reasons: [
+    'Promoter pledge increase is a concern',
+    'Collateral coverage at 1.1× is thin',
+  ],
+  gst_risk: false,
+  banking_health_score: 78.0,
 };
 
 const demoFinancials = [
@@ -119,6 +131,45 @@ export default function RiskDashboard() {
 
       {/* Financial Chart */}
       <FinancialChart data={demoFinancials} />
+
+      {/* Decision Explanation & Loan Methodology */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white rounded-xl shadow p-6">
+          <h2 className="text-lg font-semibold text-gray-800 mb-3">Decision Rationale</h2>
+          <p className="text-sm text-gray-600 leading-relaxed">{risk.decision_explanation}</p>
+          {risk.risk_reasons?.length > 0 && (
+            <div className="mt-4">
+              <h3 className="text-sm font-medium text-gray-700 mb-2">Key Risk Factors</h3>
+              <ul className="space-y-1">
+                {risk.risk_reasons.map((r, i) => (
+                  <li key={i} className="text-sm text-red-600 flex items-start gap-2">
+                    <span className="mt-1 w-1.5 h-1.5 rounded-full bg-red-400 flex-shrink-0" />
+                    {r}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+        <div className="bg-white rounded-xl shadow p-6">
+          <h2 className="text-lg font-semibold text-gray-800 mb-3">Loan Limit Methodology</h2>
+          <p className="text-sm text-gray-600 leading-relaxed">{risk.loan_limit_methodology}</p>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="bg-blue-50 rounded-lg p-3 text-center">
+              <p className="text-xs text-blue-500">GST Risk</p>
+              <p className={`text-sm font-bold ${risk.gst_risk ? 'text-red-600' : 'text-green-600'}`}>
+                {risk.gst_risk ? 'Flagged' : 'Clear'}
+              </p>
+            </div>
+            <div className="bg-blue-50 rounded-lg p-3 text-center">
+              <p className="text-xs text-blue-500">Banking Health</p>
+              <p className="text-sm font-bold text-primary-700">
+                {risk.banking_health_score ?? 'N/A'}/100
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
 
       {/* Litigation + News */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

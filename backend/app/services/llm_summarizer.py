@@ -126,3 +126,80 @@ Keep it concise (150-200 words) and professional."""),
 
         chain = prompt | self.llm | self.parser
         return await chain.ainvoke({"risk_score": risk_score, "shap_summary": shap_summary})
+
+    # ── New: Due-diligence impact summarization ──────────────────────
+    async def summarize_due_diligence_impact(
+        self,
+        dd_notes: list[dict[str, Any]],
+        gst_analysis: dict[str, Any] | None,
+        banking_analysis: dict[str, Any] | None,
+        mca_data: dict[str, Any] | None,
+        company_name: str,
+    ) -> str:
+        """Summarize how due-diligence findings affect the credit decision."""
+        if not any([dd_notes, gst_analysis, banking_analysis, mca_data]):
+            return "No due-diligence data available for impact assessment."
+
+        notes_text = "\n".join(
+            f"- [{n.get('category', 'general').upper()}] {n.get('content', '')}"
+            for n in (dd_notes or [])
+        ) or "None"
+
+        gst_text = ""
+        if gst_analysis:
+            gst_text = (
+                f"ITC Mismatch: {gst_analysis.get('itc_mismatch_pct', 'N/A')}%, "
+                f"Revenue Consistent: {gst_analysis.get('revenue_consistent', 'N/A')}, "
+                f"Circular Trading Risk: {gst_analysis.get('circular_trading_risk', 'N/A')}"
+            )
+
+        bank_text = ""
+        if banking_analysis:
+            bank_text = (
+                f"Banking Health Score: {banking_analysis.get('banking_health_score', 'N/A')}, "
+                f"Average Bank Balance: ₹{banking_analysis.get('average_bank_balance', 0):,.0f}, "
+                f"Cheque Returns: {banking_analysis.get('cheque_return_ratio', 'N/A')}%, "
+                f"Circular Transactions: {banking_analysis.get('circular_transactions_detected', 'N/A')}"
+            )
+
+        mca_text = ""
+        if mca_data:
+            mca_text = (
+                f"Charges: {mca_data.get('charges_found', 0)}, "
+                f"Director Disqualifications: {mca_data.get('director_disqualifications', 0)}, "
+                f"Risk Flags: {', '.join(mca_data.get('risk_flags', []))}"
+            )
+
+        prompt = ChatPromptTemplate.from_messages([
+            ("system",
+             "You are a senior credit risk analyst assessing how due-diligence "
+             "findings should influence the credit decision for an Indian corporate loan."),
+            ("human", """Assess the due-diligence impact for {company_name}:
+
+Credit Officer Notes:
+{notes}
+
+GST Analysis:
+{gst}
+
+Bank Statement Analysis:
+{banking}
+
+MCA / Regulatory Findings:
+{mca}
+
+Provide a structured 200-300 word impact assessment covering:
+1. Severity of issues found (Low / Medium / High / Critical)
+2. How they affect each of the Five Cs of Credit
+3. Recommended adjustments (raise rate, lower limit, add conditions, reject)
+Keep it professional and actionable."""),
+        ])
+
+        chain = prompt | self.llm | self.parser
+        return await chain.ainvoke({
+            "company_name": company_name,
+            "notes": notes_text,
+            "gst": gst_text or "Not assessed",
+            "banking": bank_text or "Not assessed",
+            "mca": mca_text or "Not assessed",
+        })

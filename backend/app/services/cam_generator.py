@@ -79,10 +79,12 @@ class CAMGenerator:
             "1. Executive Summary",
             "2. Company Profile",
             "3. Financial Analysis",
-            "4. Industry & Sector Analysis",
-            "5. Risk Assessment",
-            "6. Research & Due Diligence",
-            "7. Lending Recommendation",
+            "4. GST & Bank Statement Analysis",
+            "5. Industry & Sector Analysis",
+            "6. Risk Assessment (Five Cs of Credit)",
+            "7. Research & Due Diligence",
+            "8. Regulatory & Compliance Review",
+            "9. Lending Recommendation",
         ]
         for item in toc_items:
             doc.add_paragraph(item, style="List Number")
@@ -146,8 +148,74 @@ class CAMGenerator:
             doc.add_paragraph("Financial data not available.")
         doc.add_page_break()
 
-        # ── 4. Industry Analysis ──────────────────────────
-        self._add_heading(doc, "4. Industry & Sector Analysis")
+        # ── 4. GST & Bank Statement Analysis ──────────────
+        self._add_heading(doc, "4. GST & Bank Statement Analysis")
+
+        gst = data.get("gst_analysis", {})
+        if gst:
+            self._add_heading(doc, "4.1 GST Reconciliation (GSTR-2A vs 3B)", level=2)
+            itc = gst.get("itc_reconciliation", {})
+            if itc.get("status") == "analyzed":
+                itc_rows = [
+                    ("GSTR-2A ITC", f"₹{itc.get('gstr2a_itc', 0):,.0f}"),
+                    ("GSTR-3B ITC Claimed", f"₹{itc.get('gstr3b_itc', 0):,.0f}"),
+                    ("Difference", f"₹{itc.get('difference', 0):,.0f} ({itc.get('difference_pct', 0):.1f}%)"),
+                    ("Risk Level", itc.get("risk_level", "N/A").upper()),
+                ]
+                self._add_table(doc, ["Parameter", "Value"], itc_rows)
+                doc.add_paragraph(itc.get("message", ""))
+            else:
+                doc.add_paragraph("GST ITC reconciliation data not available.")
+
+            rev_check = gst.get("revenue_consistency", {})
+            if rev_check.get("flags"):
+                self._add_heading(doc, "4.2 Revenue Consistency Check", level=2)
+                for flag in rev_check["flags"]:
+                    doc.add_paragraph(f"⚠ {flag.get('message', '')}", style="List Bullet")
+
+            circular = gst.get("circular_trading", {})
+            if circular.get("risk_flag"):
+                self._add_heading(doc, "4.3 Circular Trading Alert", level=2)
+                doc.add_paragraph(f"⚠ {circular.get('message', 'Circular trading patterns detected.')}")
+
+            gst_flags = gst.get("risk_flags", [])
+            if gst_flags:
+                self._add_heading(doc, "4.4 GST Risk Flags", level=2)
+                for flag in gst_flags:
+                    doc.add_paragraph(f"• {flag}", style="List Bullet")
+        else:
+            doc.add_paragraph("GST analysis not performed.")
+
+        banking = data.get("banking_analysis", {})
+        if banking:
+            self._add_heading(doc, "4.5 Bank Statement Analysis", level=2)
+            health = banking.get("banking_health", {})
+            if health:
+                bank_rows = [
+                    ("Banking Health Score", f"{health.get('banking_health_score', 'N/A')}/100"),
+                    ("Average Bank Balance", f"₹{health.get('abb', 0):,.0f}"),
+                    ("Cheque Returns", str(health.get("cheque_returns", 0))),
+                    ("Inflow Consistency", f"{health.get('inflow_consistency', 0):.0%}"),
+                ]
+                self._add_table(doc, ["Metric", "Value"], bank_rows)
+            bank_flags = health.get("flags", [])
+            if bank_flags:
+                for bf in bank_flags:
+                    doc.add_paragraph(f"⚠ {bf}", style="List Bullet")
+
+            circular_txn = banking.get("circular_transaction_check", {})
+            if circular_txn.get("risk_flag"):
+                doc.add_paragraph(
+                    f"⚠ Circular transactions detected: {circular_txn.get('pattern_count', 0)} patterns found.",
+                    style="List Bullet",
+                )
+        else:
+            doc.add_paragraph("Bank statement analysis not performed.")
+
+        doc.add_page_break()
+
+        # ── 5. Industry Analysis ──────────────────────────
+        self._add_heading(doc, "5. Industry & Sector Analysis")
         sector = data.get("sector_risk", {})
         if sector:
             sector_rows = [
@@ -161,11 +229,11 @@ class CAMGenerator:
             self._add_table(doc, ["Parameter", "Assessment"], [[r, v] for r, v in sector_rows])
         doc.add_page_break()
 
-        # ── 5. Risk Assessment ────────────────────────────
-        self._add_heading(doc, "5. Risk Assessment")
+        # ── 6. Risk Assessment ────────────────────────────
+        self._add_heading(doc, "6. Risk Assessment (Five Cs of Credit)")
         risk = data.get("risk_score", {})
         if risk:
-            self._add_heading(doc, "5.1 Five Cs of Credit", level=2)
+            self._add_heading(doc, "6.1 Five Cs of Credit", level=2)
             five_cs = [
                 ("Character", risk.get("character_score")),
                 ("Capacity", risk.get("capacity_score")),
@@ -180,17 +248,29 @@ class CAMGenerator:
             doc.add_paragraph(f"Risk Grade: {risk.get('risk_grade', 'N/A')}")
             doc.add_paragraph()
 
-            self._add_heading(doc, "5.2 Risk Explanation", level=2)
+            self._add_heading(doc, "6.2 Risk Explanation", level=2)
             doc.add_paragraph(risk.get("explanation", "Explanation pending."))
+
+            # Decision explanation (explicit, transparent)
+            decision_expl = risk.get("decision_explanation")
+            if decision_expl:
+                self._add_heading(doc, "6.3 Decision Rationale", level=2)
+                doc.add_paragraph(decision_expl)
+
+            # Loan limit methodology
+            loan_method = risk.get("loan_limit_methodology")
+            if loan_method:
+                self._add_heading(doc, "6.4 Loan Limit Methodology", level=2)
+                doc.add_paragraph(loan_method)
 
         doc.add_page_break()
 
-        # ── 6. Research & Due Diligence ───────────────────
-        self._add_heading(doc, "6. Research & Due Diligence")
+        # ── 7. Research & Due Diligence ───────────────────
+        self._add_heading(doc, "7. Research & Due Diligence")
 
         # Litigation
         litigation = data.get("litigation", [])
-        self._add_heading(doc, "6.1 Litigation Review", level=2)
+        self._add_heading(doc, "7.1 Litigation Review", level=2)
         if litigation:
             lit_rows = [[
                 c.get("case_type", "N/A"),
@@ -203,7 +283,7 @@ class CAMGenerator:
 
         # News
         news = data.get("news", [])
-        self._add_heading(doc, "6.2 News Analysis", level=2)
+        self._add_heading(doc, "7.2 News Analysis", level=2)
         if news:
             for art in news[:5]:
                 doc.add_paragraph(
@@ -216,23 +296,83 @@ class CAMGenerator:
         # Due diligence notes
         notes = data.get("due_diligence_notes", [])
         if notes:
-            self._add_heading(doc, "6.3 Credit Officer Notes", level=2)
+            self._add_heading(doc, "7.3 Credit Officer Notes (Due Diligence)", level=2)
             for note in notes:
-                doc.add_paragraph(f"[{note.get('category', 'general')}] {note.get('content', '')}")
+                doc.add_paragraph(
+                    f"[{note.get('category', 'general').upper()}] ({note.get('author', 'Unknown')}): "
+                    f"{note.get('content', '')}"
+                )
 
         doc.add_page_break()
 
-        # ── 7. Lending Recommendation ─────────────────────
-        self._add_heading(doc, "7. Lending Recommendation")
+        # ── 8. Regulatory & Compliance Review ─────────────
+        self._add_heading(doc, "8. Regulatory & Compliance Review")
+        mca_data = data.get("mca_data", {})
+        ecourts_data = data.get("ecourts_data", {})
+        regulatory_data = data.get("regulatory_data", {})
+        cibil_data = data.get("cibil_data", {})
+
+        if mca_data.get("results"):
+            self._add_heading(doc, "8.1 MCA Filing Review", level=2)
+            mca_rows = [
+                ("Charges Found", str(mca_data.get("charges_found", 0))),
+                ("Director Disqualifications", str(mca_data.get("director_disqualifications", 0))),
+                ("Filing Defaults", str(mca_data.get("filing_defaults", 0))),
+            ]
+            self._add_table(doc, ["Check", "Count"], mca_rows)
+            for flag in mca_data.get("risk_flags", []):
+                doc.add_paragraph(f"⚠ {flag}", style="List Bullet")
+        else:
+            doc.add_paragraph("MCA filing data not available.")
+
+        if ecourts_data.get("cases"):
+            self._add_heading(doc, "8.2 e-Courts / Tribunal Cases", level=2)
+            doc.add_paragraph(f"Total cases found: {ecourts_data.get('total_found', 0)}")
+            doc.add_paragraph(f"NCLT cases: {ecourts_data.get('nclt_cases', 0)}")
+            doc.add_paragraph(f"High-impact cases: {ecourts_data.get('high_impact_cases', 0)}")
+            doc.add_paragraph(ecourts_data.get("risk_summary", ""))
+        else:
+            doc.add_paragraph("No e-Courts/tribunal cases found.")
+
+        if cibil_data.get("indicators"):
+            self._add_heading(doc, "8.3 Credit Bureau / Rating Indicators", level=2)
+            ratings = cibil_data.get("ratings_found", [])
+            if ratings:
+                doc.add_paragraph(f"Ratings found: {', '.join(ratings)}")
+            neg = cibil_data.get("negative_indicators", 0)
+            if neg > 0:
+                doc.add_paragraph(f"⚠ {neg} negative credit indicator(s) found.", style="List Bullet")
+            else:
+                doc.add_paragraph("No adverse credit indicators found.")
+        else:
+            doc.add_paragraph("Credit bureau data not available.")
+
+        doc.add_page_break()
+
+        # ── 9. Lending Recommendation ─────────────────────
+        self._add_heading(doc, "9. Lending Recommendation")
         if risk:
             decision = risk.get("decision", "under_review").upper()
             doc.add_paragraph(f"Decision: {decision}", style="Intense Quote")
+
+            # Decision explanation
+            decision_expl = risk.get("decision_explanation")
+            if decision_expl:
+                doc.add_paragraph(decision_expl)
+                doc.add_paragraph()
+
             rec_rows = [
                 ("Recommended Loan Amount", f"₹{risk.get('recommended_amount', 0):,.2f}"),
                 ("Suggested Interest Rate", f"{risk.get('recommended_rate', 'N/A')}%"),
                 ("Suggested Tenure", f"{risk.get('recommended_tenure', 'N/A')} months"),
             ]
             self._add_table(doc, ["Parameter", "Recommendation"], [[r, v] for r, v in rec_rows])
+
+            # Loan limit methodology
+            loan_method = risk.get("loan_limit_methodology")
+            if loan_method:
+                doc.add_paragraph()
+                doc.add_paragraph(f"Computation basis: {loan_method}")
         else:
             doc.add_paragraph("Risk scoring incomplete — recommendation pending.")
 
@@ -280,16 +420,24 @@ class CAMGenerator:
 <h2>{company_name}</h2>
 <p><strong>Date:</strong> {datetime.now().strftime('%B %d, %Y')}</p>
 <hr>
-<h2>Executive Summary</h2>
+<h2>1. Executive Summary</h2>
 <p>{data.get('executive_summary', 'Pending')}</p>
-<h2>Risk Assessment</h2>
+
+<h2>6. Risk Assessment (Five Cs of Credit)</h2>
 <p>Overall Score: <strong>{risk.get('overall_score', 'N/A')}/100</strong> | Grade: <strong>{risk.get('risk_grade', 'N/A')}</strong></p>
 <div class="decision">Decision: {risk.get('decision', 'UNDER REVIEW').upper()}</div>
-<h2>Recommendation</h2>
+<p>{risk.get('decision_explanation', '')}</p>
+
+<h2>8. Regulatory & Compliance Review</h2>
+<p>GST Risk: {data.get('gst_analysis', {{}}).get('risk_summary', 'Not assessed')}</p>
+<p>Banking Health Score: {data.get('banking_analysis', {{}}).get('banking_health_score', 'N/A')}</p>
+
+<h2>9. Lending Recommendation</h2>
 <table>
 <tr><th>Parameter</th><th>Value</th></tr>
 <tr><td>Loan Amount</td><td>₹{risk.get('recommended_amount', 0):,.2f}</td></tr>
 <tr><td>Interest Rate</td><td>{risk.get('recommended_rate', 'N/A')}%</td></tr>
 <tr><td>Tenure</td><td>{risk.get('recommended_tenure', 'N/A')} months</td></tr>
 </table>
+<p><em>{risk.get('loan_limit_methodology', '')}</em></p>
 </body></html>"""

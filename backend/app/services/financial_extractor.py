@@ -14,21 +14,30 @@ logger = logging.getLogger(__name__)
 class FinancialExtractor:
     """Extract and compute financial metrics from parsed document data."""
 
-    # Regex patterns for common financial line items
+    # Regex patterns for common financial line items (including Indian terminology)
     PATTERNS = {
-        "revenue": r"(?:total\s+)?(?:revenue|income|turnover|sales)\s*[:\-]?\s*([\d,]+\.?\d*)",
-        "cost_of_goods": r"cost\s+of\s+(?:goods\s+sold|sales|revenue)\s*[:\-]?\s*([\d,]+\.?\d*)",
-        "operating_expenses": r"(?:total\s+)?operating\s+(?:expenses?|expenditure)\s*[:\-]?\s*([\d,]+\.?\d*)",
-        "depreciation": r"depreciation(?:\s+and\s+amortization)?\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "revenue": r"(?:total\s+)?(?:revenue|income|turnover|sales|gross\s+receipts)\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "cost_of_goods": r"(?:cost\s+of\s+(?:goods\s+sold|sales|revenue|materials?)|purchases?)\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "operating_expenses": r"(?:total\s+)?(?:operating\s+(?:expenses?|expenditure)|admin(?:istrative)?\s+expenses?)\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "depreciation": r"depreciation(?:\s+and\s+amortization|\s+&\s+amortisation)?\s*[:\-]?\s*([\d,]+\.?\d*)",
         "interest_expense": r"(?:interest|finance)\s+(?:expense|cost|charges?)\s*[:\-]?\s*([\d,]+\.?\d*)",
-        "net_profit": r"(?:net\s+)?(?:profit|income)\s+(?:after\s+tax|for\s+the\s+(?:year|period))\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "net_profit": r"(?:net\s+)?(?:profit|income|surplus)\s+(?:after\s+tax|for\s+the\s+(?:year|period)|PAT)\s*[:\-]?\s*([\d,]+\.?\d*)",
         "total_assets": r"total\s+assets\s*[:\-]?\s*([\d,]+\.?\d*)",
         "current_assets": r"(?:total\s+)?current\s+assets\s*[:\-]?\s*([\d,]+\.?\d*)",
-        "fixed_assets": r"(?:total\s+)?(?:fixed|non[\-\s]current)\s+assets\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "fixed_assets": r"(?:total\s+)?(?:fixed|non[\-\s]current|tangible)\s+assets\s*[:\-]?\s*([\d,]+\.?\d*)",
         "total_liabilities": r"total\s+liabilities\s*[:\-]?\s*([\d,]+\.?\d*)",
         "current_liabilities": r"(?:total\s+)?current\s+liabilities\s*[:\-]?\s*([\d,]+\.?\d*)",
-        "long_term_debt": r"(?:long[\-\s]term\s+)?(?:borrowings?|debt)\s*[:\-]?\s*([\d,]+\.?\d*)",
-        "equity": r"(?:total\s+)?(?:shareholders?['\u2019]?\s+)?equity\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "long_term_debt": r"(?:long[\-\s]term\s+)?(?:borrowings?|debt|term\s+loans?)\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "equity": r"(?:total\s+)?(?:shareholders?['\u2019]?\s+)?(?:equity|funds?)\s*[:\-]?\s*([\d,]+\.?\d*)",
+        # Indian-specific line items
+        "sundry_debtors": r"(?:sundry\s+debtors?|trade\s+receivables?)\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "sundry_creditors": r"(?:sundry\s+creditors?|trade\s+payables?)\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "reserves_surplus": r"(?:reserves?\s+(?:and|&)\s+surplus)\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "share_capital": r"(?:(?:paid[\-\s]up|authorised|authorized)\s+)?(?:share\s+)?capital\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "secured_loans": r"secured\s+loans?\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "unsecured_loans": r"unsecured\s+loans?\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "contingent_liabilities": r"contingent\s+liabilit(?:y|ies)\s*[:\-]?\s*([\d,]+\.?\d*)",
+        "promoter_contribution": r"promoter(?:'?s?)?\s+(?:contribution|stake|holding)\s*[:\-]?\s*([\d,]+\.?\d*)",
     }
 
     @staticmethod

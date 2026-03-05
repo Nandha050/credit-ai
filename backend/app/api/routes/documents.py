@@ -14,6 +14,8 @@ from app.services.document_parser import DocumentParser
 from app.services.ocr_processor import OCRProcessor
 from app.services.financial_extractor import FinancialExtractor
 from app.services.data_cleaner import DataCleaner
+from app.services.gst_analyzer import GSTAnalyzer
+from app.services.bank_statement_analyzer import BankStatementAnalyzer
 
 router = APIRouter()
 settings = get_settings()
@@ -50,12 +52,26 @@ async def _process_document(file_path: str, doc_id: str, company_id: str):
         ratios = extractor.compute_ratios(cleaned)
         cleaned.update(ratios)
 
+        # Run specialised analyzers based on document type
+        gst_analysis = None
+        banking_analysis = None
+
+        if doc_type in ("gst_return", "gstr_2a", "gstr_3b", "gstr_1"):
+            gst = GSTAnalyzer()
+            gst_analysis = gst.full_analysis([text])
+
+        if doc_type in ("bank_statement", "bank_passbook"):
+            bsa = BankStatementAnalyzer()
+            banking_analysis = bsa.full_analysis([text])
+
         # TODO: persist to database
         return {
             "doc_id": doc_id,
             "status": "parsed",
             "doc_type": doc_type,
             "parsed_data": cleaned,
+            "gst_analysis": gst_analysis,
+            "banking_analysis": banking_analysis,
         }
 
     except Exception as e:

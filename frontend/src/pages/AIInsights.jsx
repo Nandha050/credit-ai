@@ -38,6 +38,31 @@ const demoInsights = [
     detail: 'Promoter shareholding pledged increased from 12% to 28% in the last quarter. Indicates potential liquidity pressure on promoters.',
     severity: 'high',
   },
+  // ── New: GST / Banking / Regulatory insights ──
+  {
+    type: 'positive',
+    title: 'GST Returns Consistent',
+    detail: 'GSTR-2A vs GSTR-3B reconciliation shows ITC mismatch of only 4.2% — well within tolerance. No circular trading patterns detected.',
+    severity: 'low',
+  },
+  {
+    type: 'positive',
+    title: 'Healthy Banking Patterns',
+    detail: 'Banking health score: 78/100. Average bank balance of ₹52L. Cheque return ratio is low at 1.2%. No circular fund flows detected.',
+    severity: 'low',
+  },
+  {
+    type: 'anomaly',
+    title: 'MCA Filing Gap',
+    detail: 'Annual return (MGT-7) for FY 2023-24 has not yet been filed. Potential compliance issue — may indicate governance gaps.',
+    severity: 'medium',
+  },
+  {
+    type: 'risk',
+    title: 'NCLT Petition Pending',
+    detail: 'One NCLT petition filed by a creditor for ₹45L outstanding. Case is at hearing stage — could signal cash-flow stress.',
+    severity: 'high',
+  },
 ];
 
 const severityConfig = {
@@ -66,7 +91,7 @@ export default function AIInsights() {
       </div>
 
       {/* Filters */}
-      <div className="flex gap-2 mb-6">
+      <div className="flex gap-2 mb-6 flex-wrap">
         {['all', 'risk', 'positive', 'anomaly'].map((f) => (
           <button
             key={f}

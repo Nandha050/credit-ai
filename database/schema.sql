@@ -34,9 +34,23 @@ CREATE TYPE document_type AS ENUM (
     'profit_loss',
     'cash_flow',
     'gst_return',
+    'gstr_2a',
+    'gstr_3b',
+    'gstr_1',
     'bank_statement',
+    'bank_passbook',
     'itr',
     'audit_report',
+    'credit_rating',
+    'sanction_letter',
+    'cma_data',
+    'shareholding_pattern',
+    'board_resolution',
+    'annual_report',
+    'mca_filing',
+    'valuation_report',
+    'cibil_report',
+    'project_report',
     'other'
 );
 
@@ -191,6 +205,15 @@ CREATE TABLE risk_scores (
     shap_values     JSONB DEFAULT '{}',
     feature_importance JSONB DEFAULT '[]',
     explanation     TEXT,
+    decision_explanation TEXT,                      -- transparent: "Rejected due to X despite Y"
+    loan_limit_methodology TEXT,                    -- DSCR-based / revenue-based / equity-based
+    risk_reasons    JSONB DEFAULT '[]',             -- list of reason strings
+
+    -- Due-diligence integration
+    gst_risk_flag   BOOLEAN DEFAULT FALSE,
+    banking_health_score NUMERIC(5,2),
+    dd_sentiment_score   NUMERIC(5,2),
+    mca_flag_count  INTEGER DEFAULT 0,
 
     model_version   VARCHAR(50),
     scored_at       TIMESTAMPTZ DEFAULT NOW()
@@ -229,7 +252,66 @@ CREATE TABLE cam_reports (
 CREATE INDEX idx_cam_company ON cam_reports(company_id);
 
 -- -----------------------------------------------------------
--- 8. Due Diligence Notes
+-- 8. GST Analysis Results
+-- -----------------------------------------------------------
+CREATE TABLE gst_analysis (
+    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    company_id      UUID NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    gstin           VARCHAR(20),
+    itc_claimed     NUMERIC(18,2),
+    itc_available   NUMERIC(18,2),
+    itc_mismatch_pct NUMERIC(5,2),
+    revenue_per_gstr1 NUMERIC(18,2),
+    revenue_per_gstr3b NUMERIC(18,2),
+    revenue_per_books NUMERIC(18,2),
+    revenue_consistent BOOLEAN DEFAULT TRUE,
+    circular_trading_risk BOOLEAN DEFAULT FALSE,
+    risk_flags      JSONB DEFAULT '[]',
+    raw_data        JSONB DEFAULT '{}',
+    analyzed_at     TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX idx_gst_company ON gst_analysis(company_id);
+
+-- -----------------------------------------------------------
+-- 9. Banking Analysis Results
+-- -----------------------------------------------------------
+CREATE TABLE banking_analysis (
+    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    company_id      UUID NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    average_bank_balance NUMERIC(18,2),
+    cheque_return_ratio  NUMERIC(5,2),
+    emi_obligations      NUMERIC(18,2),
+    large_cash_deposits  INTEGER DEFAULT 0,
+    monthly_inflow_consistency NUMERIC(5,2),
+    circular_transactions_detected BOOLEAN DEFAULT FALSE,
+    banking_health_score NUMERIC(5,2),
+    risk_flags      JSONB DEFAULT '[]',
+    raw_data        JSONB DEFAULT '{}',
+    analyzed_at     TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX idx_banking_company ON banking_analysis(company_id);
+
+-- -----------------------------------------------------------
+-- 10. MCA / eCourts / Regulatory Findings
+-- -----------------------------------------------------------
+CREATE TABLE regulatory_findings (
+    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    company_id      UUID NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    source          VARCHAR(50) NOT NULL,          -- mca, ecourts, rbi, cibil
+    finding_type    VARCHAR(100),                  -- charge, disqualification, nclt_case, etc.
+    description     TEXT,
+    severity        VARCHAR(20) DEFAULT 'medium',  -- low / medium / high / critical
+    raw_data        JSONB DEFAULT '{}',
+    discovered_at   TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX idx_regulatory_company ON regulatory_findings(company_id);
+CREATE INDEX idx_regulatory_source ON regulatory_findings(source);
+
+-- -----------------------------------------------------------
+-- 11. Due Diligence Notes
 -- -----------------------------------------------------------
 CREATE TABLE due_diligence_notes (
     id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

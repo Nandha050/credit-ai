@@ -1,4 +1,11 @@
-"""Feature Engineering — transforms raw financial data into ML-ready features."""
+"""Feature Engineering — transforms raw financial data into ML-ready features.
+
+Includes Indian-specific features:
+  - GST mismatch indicator
+  - Banking health score
+  - Due diligence sentiment score
+  - MCA flag count
+"""
 
 from __future__ import annotations
 
@@ -32,6 +39,10 @@ FEATURE_COLUMNS: list[str] = [
     "litigation_count",
     "negative_news_count",
     "sector_risk_score",
+    "gst_risk_flag",
+    "banking_health_score",
+    "dd_sentiment_score",
+    "mca_flag_count",
 ]
 
 
@@ -40,6 +51,10 @@ def engineer_features(
     litigation_count: int = 0,
     negative_news_count: int = 0,
     sector_risk_score: float = 0.4,
+    gst_risk_flag: float = 0.0,
+    banking_health_score: float = 60.0,
+    dd_sentiment_score: float = 0.0,
+    mca_flag_count: int = 0,
 ) -> pd.DataFrame:
     """Build a single-row feature DataFrame for prediction.
 
@@ -49,6 +64,10 @@ def engineer_features(
     litigation_count : number of active litigation cases
     negative_news_count : number of negative news articles
     sector_risk_score : 0-1 sector adjusted risk
+    gst_risk_flag : 0-1 GST risk indicator (1 = critical irregularities)
+    banking_health_score : 0-100 banking transaction health
+    dd_sentiment_score : -1 to 1, from due diligence notes (-1 = very negative)
+    mca_flag_count : number of MCA/regulatory red flags
     """
     if isinstance(financials, list):
         latest = financials[-1] if financials else {}
@@ -88,6 +107,10 @@ def engineer_features(
         "litigation_count": litigation_count,
         "negative_news_count": negative_news_count,
         "sector_risk_score": sector_risk_score,
+        "gst_risk_flag": gst_risk_flag,
+        "banking_health_score": banking_health_score / 100.0,  # normalize to 0-1
+        "dd_sentiment_score": dd_sentiment_score,
+        "mca_flag_count": mca_flag_count,
     }
 
     df = pd.DataFrame([features], columns=FEATURE_COLUMNS)

@@ -51,20 +51,28 @@ def generate_synthetic_data(n_samples: int = 1000) -> pd.DataFrame:
         "litigation_count": np.random.poisson(lam=1, size=n_samples),
         "negative_news_count": np.random.poisson(lam=2, size=n_samples),
         "sector_risk_score": np.random.uniform(0.1, 0.8, size=n_samples),
+        "gst_risk_flag": np.random.choice([0.0, 0.3, 0.7, 1.0], size=n_samples, p=[0.6, 0.2, 0.1, 0.1]),
+        "banking_health_score": np.random.uniform(0.2, 1.0, size=n_samples),
+        "dd_sentiment_score": np.random.uniform(-0.5, 0.5, size=n_samples),
+        "mca_flag_count": np.random.poisson(lam=0.3, size=n_samples),
     }
 
     df = pd.DataFrame(data)
 
     # Synthetic target: risk score 0-100 based on weighted formula
     df["risk_score"] = (
-        df["interest_coverage"].clip(0, 10) / 10 * 20
-        + df["current_ratio"].clip(0, 3) / 3 * 15
-        + (1 - df["debt_equity_ratio"].clip(0, 5) / 5) * 15
-        + df["net_profit_margin"].clip(-0.2, 0.4) / 0.4 * 15
-        + df["return_on_equity"].clip(0, 0.5) / 0.5 * 10
-        + (1 - df["sector_risk_score"]) * 10
-        + (1 - df["litigation_count"].clip(0, 5) / 5) * 10
+        df["interest_coverage"].clip(0, 10) / 10 * 18
+        + df["current_ratio"].clip(0, 3) / 3 * 12
+        + (1 - df["debt_equity_ratio"].clip(0, 5) / 5) * 12
+        + df["net_profit_margin"].clip(-0.2, 0.4) / 0.4 * 12
+        + df["return_on_equity"].clip(0, 0.5) / 0.5 * 8
+        + (1 - df["sector_risk_score"]) * 8
+        + (1 - df["litigation_count"].clip(0, 5) / 5) * 8
         + (1 - df["negative_news_count"].clip(0, 10) / 10) * 5
+        + (1 - df["gst_risk_flag"]) * 7
+        + df["banking_health_score"] * 5
+        + (df["dd_sentiment_score"] + 0.5) * 3
+        + (1 - df["mca_flag_count"].clip(0, 3) / 3) * 2
     ).clip(0, 100)
 
     # Add noise

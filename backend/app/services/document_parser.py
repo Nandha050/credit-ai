@@ -63,16 +63,46 @@ class DocumentParser:
         """Heuristic detection of document type from content."""
         text_lower = text.lower()
         keywords = {
-            "balance_sheet": ["balance sheet", "assets", "liabilities", "equity"],
-            "profit_loss": ["profit and loss", "income statement", "revenue", "expenses"],
+            "balance_sheet": ["balance sheet", "assets", "liabilities", "equity", "schedule"],
+            "profit_loss": ["profit and loss", "income statement", "revenue", "expenses", "turnover"],
             "cash_flow": ["cash flow", "operating activities", "investing activities"],
-            "gst_return": ["gst", "gstin", "gstr"],
-            "bank_statement": ["bank statement", "opening balance", "closing balance", "transaction"],
-            "audit_report": ["auditor", "audit report", "statutory audit"],
-            "itr": ["income tax return", "itr", "assessment year"],
+            "gstr_2a": ["gstr-2a", "gstr 2a", "auto-populated", "inward supplies"],
+            "gstr_3b": ["gstr-3b", "gstr 3b", "summary return", "itc claimed"],
+            "gstr_1": ["gstr-1", "gstr 1", "outward supplies", "b2b invoices"],
+            "gst_return": ["gst", "gstin", "gstr", "input tax credit"],
+            "bank_statement": ["bank statement", "opening balance", "closing balance", "transaction",
+                               "passbook", "account statement"],
+            "bank_passbook": ["passbook", "savings account", "current account"],
+            "audit_report": ["auditor", "audit report", "statutory audit", "caro"],
+            "itr": ["income tax return", "itr", "assessment year", "computation of income"],
+            "credit_rating": ["rating rationale", "credit rating", "crisil", "icra",
+                              "care ratings", "india ratings", "acuite", "brickwork"],
+            "sanction_letter": ["sanction letter", "sanctioned amount", "terms of sanction",
+                                "facility sanctioned"],
+            "cma_data": ["cma data", "projected balance sheet", "projected p&l",
+                         "fund flow statement", "maximum permissible bank finance"],
+            "shareholding_pattern": ["shareholding pattern", "promoter holding",
+                                     "public holding", "institutional investors"],
+            "board_resolution": ["board resolution", "board of directors", "resolved that",
+                                 "minutes of meeting"],
+            "annual_report": ["annual report", "director's report", "management discussion",
+                              "corporate governance"],
+            "mca_filing": ["form aoc-4", "form mgt-7", "registrar of companies"],
+            "valuation_report": ["valuation report", "fair market value", "valuer",
+                                 "asset valuation"],
+            "cibil_report": ["cibil", "credit score", "credit information report",
+                             "credit bureau"],
+            "project_report": ["project report", "project cost", "means of finance",
+                               "projected profitability"],
         }
+        # Score each type; pick the best match
+        best_type = "other"
+        best_score = 0
         for doc_type, kws in keywords.items():
             matches = sum(1 for kw in kws if kw in text_lower)
-            if matches >= 2:
-                return doc_type
-        return "other"
+            if matches > best_score:
+                best_score = matches
+                best_type = doc_type
+
+        # Require at least 2 keyword matches
+        return best_type if best_score >= 2 else "other"

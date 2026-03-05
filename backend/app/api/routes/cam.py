@@ -78,9 +78,31 @@ async def generate_cam(payload: CAMReportRequest):
         "recommended_tenure": 60,
         "decision": "approve",
         "explanation": "The company shows moderate financial health with adequate debt service capacity.",
+        "decision_explanation": "Approved based on strong capacity and capital scores "
+                                "despite moderate collateral coverage.",
+        "loan_limit_methodology": "DSCR-based limit: ₹30,000,000 (DSCR 2.1× at 11%). "
+                                  "Revenue-based limit: ₹25,000,000 (25% of annual revenue). "
+                                  "Final limit: conservative of the two.",
         "shap_values": {},
         "feature_importance": [],
     }
+
+    # Placeholder due-diligence / regulatory data for demo
+    gst_analysis = {
+        "itc_mismatch_pct": 4.2,
+        "revenue_consistent": True,
+        "circular_trading_risk": False,
+        "risk_summary": "GST filings are consistent with reported revenue.",
+    }
+    banking_analysis = {
+        "banking_health_score": 78.0,
+        "average_bank_balance": 5_200_000,
+        "cheque_return_ratio": 1.2,
+        "circular_transactions_detected": False,
+    }
+    mca_data = {"results": [], "risk_flags": []}
+    ecourts_data = {"cases": [], "total_found": 0}
+    cibil_data = {"indicators": [], "ratings_found": [], "negative_indicators": 0}
 
     # Generate executive summary via LLM
     summarizer = LLMSummarizer()
@@ -109,6 +131,11 @@ async def generate_cam(payload: CAMReportRequest):
         "sector_risk": {"sector": "Steel", "adjusted_risk": 0.45, "risk_label": "medium"},
         "executive_summary": executive_summary,
         "due_diligence_notes": [],
+        "gst_analysis": gst_analysis,
+        "banking_analysis": banking_analysis,
+        "mca_data": mca_data,
+        "ecourts_data": ecourts_data,
+        "cibil_data": cibil_data,
     })
 
     report_id = uuid.uuid4()
