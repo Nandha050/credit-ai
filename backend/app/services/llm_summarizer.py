@@ -1,7 +1,8 @@
-"""LLM Summarizer — uses OpenRouter (Claude) to summarize research findings."""
+"""LLM Summarizer — OpenRouter (primary) + Gemini fallback for summarization."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -10,43 +11,75 @@ from app.config import get_settings
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
+# ── Primary: OpenRouter (AsyncOpenAI) ──
 try:
     from openai import AsyncOpenAI
-    LLM_AVAILABLE = bool(settings.OPENROUTER_API_KEY)
+    OPENROUTER_AVAILABLE = bool(settings.OPENROUTER_API_KEY)
 except ImportError:
-    LLM_AVAILABLE = False
+    OPENROUTER_AVAILABLE = False
 
-
-def _get_memo_client() -> AsyncOpenAI | None:
-    """Create an OpenRouter client for memo/summary tasks (Claude 3.5 Sonnet)."""
-    if not LLM_AVAILABLE:
-        return None
-    return AsyncOpenAI(
-        api_key=settings.OPENROUTER_API_KEY,
-        base_url=settings.OPENROUTER_BASE_URL,
-    )
-
+# ── Fallback: Google Gemini SDK ──
+try:
+    import google.generativeai as genai
+    if settings.GEMINI_API_KEY:
+        genai.configure(api_key=settings.GEMINI_API_KEY)
+        GEMINI_AVAILABLE = True
+    else:
+        GEMINI_AVAILABLE = False
+except ImportError:
+    GEMINI_AVAILABLE = False
 
 class LLMSummarizer:
-    """Generate concise summaries and insights using LLM."""
+    """Generate concise summaries and insights using OpenRouter (primary) + Gemini (fallback)."""
 
     def __init__(self):
-        self._client = _get_memo_client()
+        self._client = (
+            AsyncOpenAI(
+                api_key=settings.OPENROUTER_API_KEY,
+                base_url=settings.OPENROUTER_BASE_URL,
+            )
+            if OPENROUTER_AVAILABLE else None
+        )
+        self._gemini = (
+            genai.GenerativeModel(settings.MODEL_FALLBACK)
+            if GEMINI_AVAILABLE else None
+        )
 
     async def _chat(self, system: str, user: str, max_tokens: int = 800) -> str:
-        """Helper: send a chat completion request via OpenRouter."""
-        if not self._client:
-            raise RuntimeError("LLM not available")
-        response = await self._client.chat.completions.create(
-            model=settings.MODEL_MEMO,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            temperature=0.2,
-            max_tokens=max_tokens,
-        )
-        return response.choices[0].message.content.strip()
+        """Try OpenRouter first, fall back to Gemini on failure."""
+        # ── Primary: OpenRouter ──
+        if self._client:
+            try:
+                response = await self._client.chat.completions.create(
+                    model=settings.MODEL_MEMO,
+                    messages=[
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                    temperature=0.2,
+                    max_tokens=max_tokens,
+                )
+                return response.choices[0].message.content.strip()
+            except Exception as e:
+                logger.warning(f"OpenRouter summarization failed ({e}), trying Gemini fallback...")
+
+        # ── Fallback: Gemini ──
+        if self._gemini:
+            try:
+                full_prompt = system + "\n\n" + user
+                response = await asyncio.to_thread(
+                    self._gemini.generate_content,
+                    full_prompt,
+                    generation_config=genai.types.GenerationConfig(
+                        temperature=0.2,
+                        max_output_tokens=max_tokens,
+                    ),
+                )
+                return response.text.strip()
+            except Exception as e:
+                logger.error(f"Gemini fallback summarization also failed: {e}")
+
+        raise RuntimeError("No LLM available for summarization")
 
     async def summarize_news(self, articles: list[dict[str, Any]], company_name: str) -> str:
         """Summarize news articles into a concise research brief."""

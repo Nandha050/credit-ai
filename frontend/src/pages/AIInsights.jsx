@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Brain, AlertTriangle, TrendingDown, TrendingUp, Info, Loader2, AlertCircle } from 'lucide-react';
 import { useCompany } from '../context/CompanyContext';
-import { getCompanyAnalysis, getRiskScore, runResearch } from '../services/api';
+import { getCompanyAnalysis, getRiskScore } from '../services/api';
 
 const severityConfig = {
   low: { color: 'text-green-600', bg: 'bg-green-50', border: 'border-green-200' },
@@ -208,11 +208,22 @@ export default function AIInsights() {
       let financials = [];
       let research = null;
 
-      // Load analysis
+      // Load analysis (includes news, litigation, risk from DB)
       try {
         const analysisRes = await getCompanyAnalysis(company.id);
         financials = analysisRes.data.financials || [];
         if (analysisRes.data.risk_score) riskData = analysisRes.data.risk_score;
+
+        // Build research-like object from DB data (no extra API call)
+        const dbNews = analysisRes.data.news || [];
+        const dbLitigation = analysisRes.data.litigation || [];
+        if (dbNews.length > 0 || dbLitigation.length > 0) {
+          research = {
+            news: dbNews,
+            litigation: dbLitigation,
+            sector_risk: analysisRes.data.risk_score?.sector_risk || null,
+          };
+        }
       } catch { /* ignore */ }
 
       // Load risk score directly if not in analysis
@@ -222,17 +233,6 @@ export default function AIInsights() {
           riskData = riskRes.data;
         } catch { /* ignore */ }
       }
-
-      // Load research  
-      try {
-        const researchRes = await runResearch({
-          company_name: company.name,
-          company_id: company.id,
-          promoters: company.promoter_names || [],
-          sector: company.sector || 'other',
-        });
-        research = researchRes.data;
-      } catch { /* ignore */ }
 
       setInsights(buildInsights(riskData, financials, research));
     } catch {

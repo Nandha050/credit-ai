@@ -7,7 +7,7 @@ import FinancialChart from '../components/FinancialChart';
 import LitigationCard from '../components/LitigationCard';
 import NewsSentiment from '../components/NewsSentiment';
 import { useCompany } from '../context/CompanyContext';
-import { getCompanyAnalysis, getRiskScore, runResearch } from '../services/api';
+import { getCompanyAnalysis, getRiskScore } from '../services/api';
 
 export default function RiskDashboard() {
   const navigate = useNavigate();
@@ -51,23 +51,6 @@ export default function RiskDashboard() {
         } catch {
           // No risk score yet — use defaults
           setRisk(null);
-        }
-      }
-
-      // Try to fetch research data (news/litigation) if not in DB yet
-      if ((!data.news || data.news.length === 0) && company.name) {
-        try {
-          const researchRes = await runResearch({
-            company_name: company.name,
-            company_id: company.id,
-            promoters: company.promoter_names || [],
-            sector: company.sector || 'other',
-          });
-          if (researchRes.data.news) setNews(researchRes.data.news.slice(0, 10));
-          if (researchRes.data.litigation) setLitigation(researchRes.data.litigation);
-          setResearch(researchRes.data);
-        } catch {
-          // Research APIs may not work without keys
         }
       }
     } catch (err) {

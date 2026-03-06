@@ -16,7 +16,7 @@ from app.models.orm import (
     _new_id,
 )
 from app.models.schemas import DocumentUploadResponse, DocumentOut, _mongo_to_out
-from app.services.docling_processor import DoclingProcessor
+from app.services.document_intelligence import DoclingProcessor
 
 router = APIRouter()
 settings = get_settings()

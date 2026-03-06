@@ -1,11 +1,12 @@
-"""Document Processor — PyMuPDF + pdfplumber + Tesseract OCR + LLM extraction.
+"""Document Intelligence — PyMuPDF + pdfplumber + Tesseract OCR + LLM extraction.
 
 Uses pdfplumber for table extraction, PyMuPDF for text, Tesseract for scanned
-PDFs, and OpenRouter (Gemini Flash) for structured financial data extraction.
+PDFs, and OpenRouter LLM (primary) with Gemini fallback for extraction.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -17,12 +18,25 @@ from app.config import get_settings
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
-# ── OpenRouter via openai SDK ──
+# ── Primary: OpenRouter (AsyncOpenAI) ──
 try:
     from openai import AsyncOpenAI
-    LLM_AVAILABLE = bool(settings.OPENROUTER_API_KEY)
+    OPENROUTER_AVAILABLE = bool(settings.OPENROUTER_API_KEY)
 except ImportError:
-    LLM_AVAILABLE = False
+    OPENROUTER_AVAILABLE = False
+
+# ── Fallback: Google Gemini SDK ──
+try:
+    import google.generativeai as genai
+    if settings.GEMINI_API_KEY:
+        genai.configure(api_key=settings.GEMINI_API_KEY)
+        GEMINI_AVAILABLE = True
+    else:
+        GEMINI_AVAILABLE = False
+except ImportError:
+    GEMINI_AVAILABLE = False
+
+LLM_AVAILABLE = OPENROUTER_AVAILABLE or GEMINI_AVAILABLE
 
 
 # ── LLM Extraction Prompt — Indian-context financial data ──
@@ -180,14 +194,21 @@ Return a JSON object:
 Return ONLY valid JSON."""
 
 
-def _get_llm_client() -> AsyncOpenAI | None:
-    """Create an OpenRouter client (uses openai SDK with custom base_url)."""
-    if not LLM_AVAILABLE:
+def _get_openrouter_client() -> AsyncOpenAI | None:
+    """Create an OpenRouter AsyncOpenAI client."""
+    if not OPENROUTER_AVAILABLE:
         return None
     return AsyncOpenAI(
         api_key=settings.OPENROUTER_API_KEY,
         base_url=settings.OPENROUTER_BASE_URL,
     )
+
+
+def _get_gemini_fallback():
+    """Create a Gemini GenerativeModel for fallback."""
+    if not GEMINI_AVAILABLE:
+        return None
+    return genai.GenerativeModel(settings.MODEL_FALLBACK)
 
 
 def _strip_json_fences(text: str) -> str:
@@ -202,7 +223,8 @@ class DoclingProcessor:
     """Process documents using PyMuPDF + pdfplumber + Tesseract + LLM extraction."""
 
     def __init__(self):
-        self._llm = _get_llm_client()
+        self._llm = _get_openrouter_client()
+        self._gemini = _get_gemini_fallback()
 
     # ── Document Parsing ─────────────────────────────────────────────
 
@@ -287,9 +309,9 @@ class DoclingProcessor:
         text: str,
         tables: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Use Gemini Flash via OpenRouter to extract structured financial data."""
-        if not self._llm:
-            logger.warning("LLM not available — falling back to regex extraction")
+        """Use OpenRouter (primary) or Gemini (fallback) to extract financial data."""
+        if not self._llm and not self._gemini:
+            logger.warning("No LLM available — falling back to regex extraction")
             return await self._regex_fallback(text)
 
         # Gemini Flash has 1M context — use generous limits
@@ -299,26 +321,48 @@ class DoclingProcessor:
             full_text = full_text + table_text[:40000]
 
         prompt = FINANCIAL_EXTRACTION_PROMPT.replace("{document_text}", full_text)
+        system_msg = ("You are a financial data extraction expert specializing in Indian "
+                      "corporate documents. Always return valid JSON.")
 
-        try:
-            response = await self._llm.chat.completions.create(
-                model=settings.MODEL_INGESTION,
-                messages=[
-                    {"role": "system", "content": "You are a financial data extraction expert specializing in Indian corporate documents. Always return valid JSON."},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.1,
-                max_tokens=2000,
-            )
+        # ── Primary: OpenRouter ──
+        if self._llm:
+            try:
+                response = await self._llm.chat.completions.create(
+                    model=settings.MODEL_INGESTION,
+                    messages=[
+                        {"role": "system", "content": system_msg},
+                        {"role": "user", "content": prompt},
+                    ],
+                    temperature=0.1,
+                    max_tokens=2000,
+                )
+                content = _strip_json_fences(response.choices[0].message.content)
+                data = json.loads(content)
+                logger.info(f"OpenRouter extracted {len([k for k, v in data.items() if v is not None])} fields")
+                return data
+            except Exception as e:
+                logger.warning(f"OpenRouter extraction failed ({e}), trying Gemini fallback...")
 
-            content = _strip_json_fences(response.choices[0].message.content)
-            data = json.loads(content)
-            logger.info(f"LLM extracted {len([k for k, v in data.items() if v is not None])} fields")
-            return data
+        # ── Fallback: Gemini ──
+        if self._gemini:
+            try:
+                full_prompt = system_msg + "\n\n" + prompt
+                response = await asyncio.to_thread(
+                    self._gemini.generate_content,
+                    full_prompt,
+                    generation_config=genai.types.GenerationConfig(
+                        temperature=0.1,
+                        max_output_tokens=2000,
+                    ),
+                )
+                content = _strip_json_fences(response.text)
+                data = json.loads(content)
+                logger.info(f"Gemini fallback extracted {len([k for k, v in data.items() if v is not None])} fields")
+                return data
+            except Exception as e:
+                logger.error(f"Gemini fallback extraction also failed: {e}")
 
-        except Exception as e:
-            logger.error(f"LLM extraction failed: {e}")
-            return await self._regex_fallback(text)
+        return await self._regex_fallback(text)
 
     # ── GST Analysis ─────────────────────────────────────────────────
 
@@ -327,8 +371,8 @@ class DoclingProcessor:
         gst_text: str,
         financial_data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Use LLM to analyze GST data for credit risk indicators."""
-        if not self._llm:
+        """Use OpenRouter (primary) or Gemini (fallback) to analyze GST data."""
+        if not self._llm and not self._gemini:
             return {"status": "llm_unavailable", "risk_flags": []}
 
         prompt = GST_ANALYSIS_PROMPT.replace(
@@ -336,22 +380,43 @@ class DoclingProcessor:
         ).replace(
             "{financial_data}", json.dumps(financial_data or {}, default=str)[:5000]
         )
+        system_msg = "You are an Indian GST compliance expert. Return valid JSON only."
 
-        try:
-            response = await self._llm.chat.completions.create(
-                model=settings.MODEL_INGESTION,
-                messages=[
-                    {"role": "system", "content": "You are an Indian GST compliance expert. Return valid JSON only."},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.1,
-                max_tokens=1000,
-            )
-            content = _strip_json_fences(response.choices[0].message.content)
-            return json.loads(content)
-        except Exception as e:
-            logger.error(f"GST LLM analysis failed: {e}")
-            return {"status": "error", "risk_flags": [], "error": str(e)}
+        # ── Primary: OpenRouter ──
+        if self._llm:
+            try:
+                response = await self._llm.chat.completions.create(
+                    model=settings.MODEL_INGESTION,
+                    messages=[
+                        {"role": "system", "content": system_msg},
+                        {"role": "user", "content": prompt},
+                    ],
+                    temperature=0.1,
+                    max_tokens=1000,
+                )
+                content = _strip_json_fences(response.choices[0].message.content)
+                return json.loads(content)
+            except Exception as e:
+                logger.warning(f"OpenRouter GST analysis failed ({e}), trying Gemini fallback...")
+
+        # ── Fallback: Gemini ──
+        if self._gemini:
+            try:
+                full_prompt = system_msg + "\n\n" + prompt
+                response = await asyncio.to_thread(
+                    self._gemini.generate_content,
+                    full_prompt,
+                    generation_config=genai.types.GenerationConfig(
+                        temperature=0.1,
+                        max_output_tokens=1000,
+                    ),
+                )
+                content = _strip_json_fences(response.text)
+                return json.loads(content)
+            except Exception as e:
+                logger.error(f"Gemini fallback GST analysis also failed: {e}")
+
+        return {"status": "error", "risk_flags": []}
 
     # ── Bank Statement Analysis ──────────────────────────────────────
 
@@ -359,51 +424,93 @@ class DoclingProcessor:
         self,
         bank_text: str,
     ) -> dict[str, Any]:
-        """Use LLM to analyze bank statement for credit indicators."""
-        if not self._llm:
+        """Use OpenRouter (primary) or Gemini (fallback) to analyze bank statement."""
+        if not self._llm and not self._gemini:
             return {"status": "llm_unavailable", "risk_flags": []}
 
         prompt = BANK_ANALYSIS_PROMPT.replace("{bank_data}", bank_text[:15000])
+        system_msg = "You are an Indian banking analysis expert. Return valid JSON only."
 
-        try:
-            response = await self._llm.chat.completions.create(
-                model=settings.MODEL_INGESTION,
-                messages=[
-                    {"role": "system", "content": "You are an Indian banking analysis expert. Return valid JSON only."},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.1,
-                max_tokens=1000,
-            )
-            content = _strip_json_fences(response.choices[0].message.content)
-            return json.loads(content)
-        except Exception as e:
-            logger.error(f"Bank statement LLM analysis failed: {e}")
-            return {"status": "error", "risk_flags": [], "error": str(e)}
+        # ── Primary: OpenRouter ──
+        if self._llm:
+            try:
+                response = await self._llm.chat.completions.create(
+                    model=settings.MODEL_INGESTION,
+                    messages=[
+                        {"role": "system", "content": system_msg},
+                        {"role": "user", "content": prompt},
+                    ],
+                    temperature=0.1,
+                    max_tokens=1000,
+                )
+                content = _strip_json_fences(response.choices[0].message.content)
+                return json.loads(content)
+            except Exception as e:
+                logger.warning(f"OpenRouter bank analysis failed ({e}), trying Gemini fallback...")
+
+        # ── Fallback: Gemini ──
+        if self._gemini:
+            try:
+                full_prompt = system_msg + "\n\n" + prompt
+                response = await asyncio.to_thread(
+                    self._gemini.generate_content,
+                    full_prompt,
+                    generation_config=genai.types.GenerationConfig(
+                        temperature=0.1,
+                        max_output_tokens=1000,
+                    ),
+                )
+                content = _strip_json_fences(response.text)
+                return json.loads(content)
+            except Exception as e:
+                logger.error(f"Gemini fallback bank analysis also failed: {e}")
+
+        return {"status": "error", "risk_flags": []}
 
     # ── Document Type Detection ──────────────────────────────────────
 
     async def detect_document_type_with_llm(self, text: str) -> str:
-        """Use LLM to accurately detect Indian financial document type."""
-        if not self._llm:
+        """Use OpenRouter (primary) or Gemini (fallback) to detect document type."""
+        if not self._llm and not self._gemini:
             from app.services.document_parser import DocumentParser
             return DocumentParser.detect_document_type(text)
 
-        try:
-            response = await self._llm.chat.completions.create(
-                model=settings.MODEL_INGESTION,
-                messages=[
-                    {"role": "system", "content": "Classify this Indian financial document. Return ONLY one word from: balance_sheet, profit_loss, cash_flow, gst_return, gstr_2a, gstr_3b, gstr_1, bank_statement, audit_report, itr, credit_rating, annual_report, cma_data, sanction_letter, shareholding_pattern, board_resolution, mca_filing, valuation_report, cibil_report, project_report, other"},
-                    {"role": "user", "content": text[:5000]},
-                ],
-                temperature=0,
-                max_tokens=20,
-            )
-            doc_type = response.choices[0].message.content.strip().lower().replace(" ", "_")
-            return doc_type
-        except Exception:
-            from app.services.document_parser import DocumentParser
-            return DocumentParser.detect_document_type(text)
+        classify_prompt = ("Classify this Indian financial document. Return ONLY one word from: "
+                          "balance_sheet, profit_loss, cash_flow, gst_return, gstr_2a, gstr_3b, gstr_1, "
+                          "bank_statement, audit_report, itr, credit_rating, annual_report, cma_data, "
+                          "sanction_letter, shareholding_pattern, board_resolution, mca_filing, "
+                          "valuation_report, cibil_report, project_report, other\n\n" + text[:5000])
+
+        # ── Primary: OpenRouter ──
+        if self._llm:
+            try:
+                response = await self._llm.chat.completions.create(
+                    model=settings.MODEL_INGESTION,
+                    messages=[{"role": "user", "content": classify_prompt}],
+                    temperature=0,
+                    max_tokens=20,
+                )
+                return response.choices[0].message.content.strip().lower().replace(" ", "_")
+            except Exception as e:
+                logger.warning(f"OpenRouter doc-type detection failed ({e}), trying Gemini fallback...")
+
+        # ── Fallback: Gemini ──
+        if self._gemini:
+            try:
+                response = await asyncio.to_thread(
+                    self._gemini.generate_content,
+                    classify_prompt,
+                    generation_config=genai.types.GenerationConfig(
+                        temperature=0,
+                        max_output_tokens=20,
+                    ),
+                )
+                return response.text.strip().lower().replace(" ", "_")
+            except Exception as e:
+                logger.error(f"Gemini fallback doc-type detection also failed: {e}")
+
+        from app.services.document_parser import DocumentParser
+        return DocumentParser.detect_document_type(text)
 
     # ── Regex Fallback ───────────────────────────────────────────────
 
