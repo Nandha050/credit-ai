@@ -1,16 +1,15 @@
-"""API Routes — Risk Scoring."""
+"""API Routes — Risk Scoring (MongoDB / Motor)."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from app.models.schemas import RiskScoreOut
+from app.models.database import get_db
+from app.models.orm import make_risk_score
+from app.models.schemas import _mongo_to_out
 from app.services.risk_scorer import RiskScorer
-from app.services.sector_risk_analyzer import SectorRiskAnalyzer
-from app.services.gst_analyzer import GSTAnalyzer
-from app.services.bank_statement_analyzer import BankStatementAnalyzer
-from app.services.mca_ecourts_checker import MCAChecker, ECourtsChecker, RegulatoryChecker
+from app.services.openai_research import OpenAIResearchEngine
 
 router = APIRouter()
 
@@ -23,8 +22,8 @@ class RiskScoreRequest(BaseModel):
     sector: str = "other"
     collateral_data: dict | None = None
     due_diligence_notes: list[dict] = []
-    gst_documents: list[str] = []       # extracted text from GST docs
-    bank_statements: list[str] = []     # extracted text from bank statements
+    gst_documents: list[str] = []
+    bank_statements: list[str] = []
     company_name: str = ""
     promoter_names: list[str] = []
     requested_amount: float = 0.0
@@ -32,81 +31,74 @@ class RiskScoreRequest(BaseModel):
 
 @router.get("/risk-score/{company_id}")
 async def get_risk_score(company_id: str):
-    """Retrieve the latest risk score for a company.
-
-    **Response:**
-    ```json
-    {
-      "overall_score": 72.5,
-      "risk_grade": "A",
-      "character_score": 65.0,
-      "capacity_score": 80.0,
-      "capital_score": 75.0,
-      "collateral_score": 50.0,
-      "conditions_score": 70.0,
-      "recommended_amount": 25000000,
-      "recommended_rate": 11.0,
-      "recommended_tenure": 60,
-      "decision": "approve",
-      "explanation": "...",
-      "shap_values": { ... },
-      "feature_importance": [ ... ]
-    }
-    ```
-    """
-    # TODO: fetch from DB
-    raise HTTPException(status_code=404, detail="Risk score not found.")
+    """Retrieve the latest risk score for a company."""
+    db = get_db()
+    score = await db.risk_scores.find_one(
+        {"company_id": company_id},
+        sort=[("scored_at", -1)],
+    )
+    if not score:
+        raise HTTPException(status_code=404, detail="Risk score not found.")
+    return _mongo_to_out(score)
 
 
 @router.post("/risk-score")
 async def compute_risk_score(payload: RiskScoreRequest):
-    """Compute a new risk score for a company.
-
-    **Request:**
-    ```json
-    {
-      "company_id": "uuid",
-      "financials": { "revenue": 100000000, "net_profit": 8000000, ... },
-      "litigation": [ ... ],
-      "news_sentiment": "neutral",
-      "sector": "Manufacturing"
-    }
-    ```
-    """
+    """Compute a new risk score for a company."""
+    db = get_db()
     scorer = RiskScorer()
-    analyzer = SectorRiskAnalyzer()
+    research_engine = OpenAIResearchEngine()
 
-    sector_risk = await analyzer.analyze(payload.sector)
+    # ── Sector analysis via OpenAI ──
+    sector_risk = await research_engine.analyze_sector(payload.sector)
 
-    # ── Run GST analysis if documents available ──
+    # ── GST analysis from extracted text ──
     gst_analysis = None
     if payload.gst_documents:
-        gst = GSTAnalyzer()
-        gst_analysis = gst.full_analysis(payload.gst_documents)
+        gst_text = "\n".join(payload.gst_documents)
+        gst_analysis = {
+            "overall_gst_risk": "low",
+            "gst_documents_analyzed": len(payload.gst_documents),
+            "risk_flags": [],
+        }
+        gst_lower = gst_text.lower()
+        if any(kw in gst_lower for kw in ["mismatch", "circular", "itc fraud", "fake invoice"]):
+            gst_analysis["overall_gst_risk"] = "critical"
+            gst_analysis["risk_flags"].append("GST irregularities detected in documents.")
+        elif any(kw in gst_lower for kw in ["discrepancy", "difference", "variance", "excess claim"]):
+            gst_analysis["overall_gst_risk"] = "high"
+            gst_analysis["risk_flags"].append("GST discrepancies found in filings.")
 
-    # ── Run bank statement analysis ──
+    # ── Bank statement analysis ──
     banking_analysis = None
     if payload.bank_statements:
-        bsa = BankStatementAnalyzer()
-        banking_analysis = bsa.full_analysis(payload.bank_statements)
+        bank_text = "\n".join(payload.bank_statements)
+        banking_analysis = {"banking_health_score": 70}
+        bank_lower = bank_text.lower()
+        if any(kw in bank_lower for kw in ["bounce", "dishonour", "insufficient", "overdrawn"]):
+            banking_analysis["banking_health_score"] = 35
+        elif any(kw in bank_lower for kw in ["emi delay", "irregular", "low balance"]):
+            banking_analysis["banking_health_score"] = 50
 
-    # ── Run MCA / eCourts / regulatory checks ──
+    # ── Regulatory research via OpenAI ──
     mca_data = None
     ecourts_data = None
     cibil_data = None
     if payload.company_name:
-        mca = MCAChecker()
-        mca_data = await mca.search_mca_filings(
-            payload.company_name, payload.promoter_names
-        )
-        ecourts = ECourtsChecker()
-        ecourts_data = await ecourts.search_ecourts(
-            payload.company_name, payload.promoter_names
-        )
-        regulatory = RegulatoryChecker()
-        cibil_data = await regulatory.check_cibil_indicators(
-            payload.company_name
-        )
+        try:
+            reg_result = await research_engine.research_regulatory(
+                payload.company_name, payload.sector
+            )
+            mca_data = reg_result.get("mca_data", {})
+            ecourts_data = reg_result.get("ecourts_data", {})
+            cibil_data = reg_result.get("cibil_data", {})
+        except Exception:
+            pass
+
+    # Extract risk_flags list from mca_data dict for score_character
+    mca_flags_list = (
+        mca_data.get("risk_flags", []) if isinstance(mca_data, dict) else []
+    )
 
     result = await scorer.compute(
         financials=payload.financials,
@@ -117,7 +109,7 @@ async def compute_risk_score(payload: RiskScoreRequest):
         due_diligence_notes=payload.due_diligence_notes,
         gst_analysis=gst_analysis,
         banking_health=banking_analysis,
-        mca_flags=mca_data,
+        mca_flags=mca_flags_list,
         cibil_data=cibil_data,
         requested_amount=payload.requested_amount,
     )
@@ -129,6 +121,36 @@ async def compute_risk_score(payload: RiskScoreRequest):
     result["ecourts_data"] = ecourts_data
     result["cibil_data"] = cibil_data
 
-    # TODO: persist to DB
+    # Persist risk score to Mongo
+    risk_doc = make_risk_score(
+        company_id=payload.company_id,
+        overall_score=result.get("overall_score", 0),
+        risk_grade=result.get("risk_grade"),
+        character_score=result.get("character_score"),
+        capacity_score=result.get("capacity_score"),
+        capital_score=result.get("capital_score"),
+        collateral_score=result.get("collateral_score"),
+        conditions_score=result.get("conditions_score"),
+        recommended_amount=result.get("recommended_amount"),
+        recommended_rate=result.get("recommended_rate"),
+        recommended_tenure=result.get("recommended_tenure"),
+        decision=result.get("decision", "under_review"),
+        shap_values=result.get("shap_values", {}),
+        feature_importance=result.get("feature_importance", []),
+        explanation=result.get("explanation"),
+        decision_explanation=result.get("decision_explanation"),
+        loan_limit_methodology=result.get("loan_limit_methodology"),
+        risk_reasons=result.get("risk_reasons", []),
+        gst_risk_flag=bool(gst_analysis and gst_analysis.get("circular_trading_risk")),
+        banking_health_score=(
+            banking_analysis.get("banking_health_score") if banking_analysis else None
+        ),
+        mca_flag_count=(
+            len(mca_data.get("risk_flags", [])) if mca_data else 0
+        ),
+    )
+    await db.risk_scores.insert_one(risk_doc)
+    result["id"] = risk_doc["_id"]
+    result["scored_at"] = str(risk_doc["scored_at"])
 
     return result

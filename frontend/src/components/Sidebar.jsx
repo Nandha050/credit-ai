@@ -11,7 +11,7 @@ import {
 
 const links = [
   { to: '/dashboard', label: 'Risk Dashboard', icon: LayoutDashboard },
-  { to: '/upload', label: 'Upload Documents', icon: Upload },
+  { to: '/upload', label: 'Upload & Analyze', icon: Upload },
   { to: '/insights', label: 'AI Insights', icon: Brain },
   { to: '/due-diligence', label: 'Due Diligence', icon: FileSearch },
   { to: '/cam-report', label: 'CAM Report', icon: FileText },

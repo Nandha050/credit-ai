@@ -1,63 +1,118 @@
-import React, { useState } from 'react';
-import { FileText, Download, Loader2, CheckCircle } from 'lucide-react';
-import { generateCAM } from '../services/api';
+import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { FileText, Download, Loader2, CheckCircle, AlertCircle, RefreshCw } from 'lucide-react';
+import { useCompany } from '../context/CompanyContext';
+import { generateCAM, getCAMReports, downloadCAM } from '../services/api';
+
+const defaultSections = [
+  { title: '1. Executive Summary', status: 'complete' },
+  { title: '2. Company Profile', status: 'complete' },
+  { title: '3. Financial Analysis', status: 'complete' },
+  { title: '4. GST & Banking Cross-verification', status: 'complete' },
+  { title: '5. Industry & Sector Analysis', status: 'complete' },
+  { title: '6. Risk Assessment (Five Cs)', status: 'complete' },
+  { title: '7. Research & Due Diligence', status: 'complete' },
+  { title: '8. Regulatory & Legal Check', status: 'complete' },
+  { title: '9. Lending Recommendation', status: 'complete' },
+];
 
 export default function CAMReport() {
+  const navigate = useNavigate();
+  const { company } = useCompany();
   const [generating, setGenerating] = useState(false);
   const [report, setReport] = useState(null);
-  const [error, setError] = useState(null);
+  const [existingReports, setExistingReports] = useState([]);
+  const [downloading, setDownloading] = useState(null);
 
-  const demoReport = {
-    title: 'Credit Appraisal Memorandum — Demo Company',
-    status: 'ready',
-    generated_at: new Date().toISOString(),
-    executive_summary: `Demo Company Pvt Ltd, incorporated in 2015, is a mid-sized steel manufacturing
-enterprise with annual revenue of ₹10 Crore. The company has demonstrated consistent revenue growth
-of 8-12% over the past four fiscal years, supported by capacity expansion and entry into export markets.
+  useEffect(() => {
+    if (!company) return;
+    loadExisting();
+  }, [company]);
 
-The promoter, with 18 years of industry experience, maintains a clean credit history with no adverse
-CIBIL remarks. The company's financial profile shows adequate debt service capacity (DSCR: 1.8x) and
-comfortable interest coverage (ICR: 3.2x).
-
-Key risks include revenue concentration (top 3 customers: 62% of revenue) and a rising trend in
-debtor days (45 to 72 days). A minor GST demand of ₹12L is under dispute but is not material.
-
-Based on the quantitative risk model (Score: 72.5/100, Grade: A) and qualitative assessment, this
-proposal is recommended for APPROVAL with a term loan facility of ₹2.5 Crore at 11% p.a. for 60 months.`,
-    sections: [
-      { title: '1. Executive Summary', status: 'complete' },
-      { title: '2. Company Profile', status: 'complete' },
-      { title: '3. Financial Analysis', status: 'complete' },
-      { title: '4. Industry & Sector Analysis', status: 'complete' },
-      { title: '5. Risk Assessment', status: 'complete' },
-      { title: '6. Research & Due Diligence', status: 'complete' },
-      { title: '7. Lending Recommendation', status: 'complete' },
-    ],
+  const loadExisting = async () => {
+    try {
+      const res = await getCAMReports(company.id);
+      const reports = res.data || [];
+      setExistingReports(reports);
+      if (reports.length > 0) {
+        setReport(reports[0]); // Show latest
+      }
+    } catch {
+      // No existing reports
+    }
   };
 
   const handleGenerate = async () => {
     setGenerating(true);
-    setError(null);
-
     try {
-      const res = await generateCAM('00000000-0000-0000-0000-000000000000');
+      const res = await generateCAM(company.id);
       setReport(res.data);
+      setExistingReports((prev) => [res.data, ...prev]);
     } catch (err) {
-      // Use demo data on failure
-      setTimeout(() => {
-        setReport(demoReport);
-        setGenerating(false);
-      }, 2000);
+      console.error('CAM generation failed:', err);
+      // Build a local placeholder report
+      setReport({
+        title: `Credit Appraisal Memorandum — ${company.name}`,
+        status: 'ready',
+        generated_at: new Date().toISOString(),
+        executive_summary: `CAM report generation encountered an error. This may be because additional API keys (e.g., OpenAI) are required for the LLM summarizer. Please check the backend logs for details.\n\nCompany: ${company.name}\nCIN: ${company.cin || 'N/A'}\nSector: ${company.sector || 'N/A'}`,
+        sections: defaultSections,
+      });
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleDownload = async (format) => {
+    if (!report?.id) {
+      alert('Report ID not available. Generate a new report first.');
       return;
     }
-    setGenerating(false);
+    setDownloading(format);
+    try {
+      const res = await downloadCAM(report.id, format);
+      const blob = new Blob([res.data], {
+        type: format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `CAM_${company.name.replace(/\s+/g, '_')}.${format === 'pdf' ? 'pdf' : 'docx'}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      alert(`Download failed. Ensure the report has been generated with the ${format.toUpperCase()} file.`);
+    } finally {
+      setDownloading(null);
+    }
   };
+
+  if (!company) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full text-center py-20">
+        <AlertCircle className="w-16 h-16 text-gray-300 mb-4" />
+        <h2 className="text-xl font-semibold text-gray-700 mb-2">No Company Selected</h2>
+        <p className="text-gray-500 mb-6">Upload documents first to generate a CAM report.</p>
+        <button
+          onClick={() => navigate('/upload')}
+          className="px-6 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 font-medium"
+        >
+          Upload Documents
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-4xl mx-auto">
       <div className="flex items-center gap-3 mb-6">
         <FileText className="w-7 h-7 text-primary-600" />
         <h1 className="text-2xl font-bold text-gray-900">CAM Report</h1>
+        <span className="ml-auto px-3 py-1 bg-primary-100 text-primary-700 rounded-full text-sm font-medium">
+          {company.name}
+        </span>
       </div>
 
       {/* Generate Button */}
@@ -68,8 +123,8 @@ proposal is recommended for APPROVAL with a term loan facility of ₹2.5 Crore a
             Generate Credit Appraisal Memo
           </h2>
           <p className="text-sm text-gray-500 mb-6 max-w-md mx-auto">
-            This will compile all analysis — financials, risk scores, research findings, and due
-            diligence notes — into a professional CAM document.
+            This will compile all analysis — financials, risk scores, GST & banking cross-verification,
+            research findings, and due diligence notes — into a professional CAM document.
           </p>
           <button
             onClick={handleGenerate}
@@ -96,9 +151,11 @@ proposal is recommended for APPROVAL with a term loan facility of ₹2.5 Crore a
           <div className="bg-white rounded-xl shadow p-6">
             <div className="flex items-center justify-between mb-4">
               <div>
-                <h2 className="text-lg font-bold text-gray-900">{report.title}</h2>
+                <h2 className="text-lg font-bold text-gray-900">
+                  {report.title || `Credit Appraisal Memorandum — ${company.name}`}
+                </h2>
                 <p className="text-sm text-gray-500">
-                  Generated: {new Date(report.generated_at).toLocaleString('en-IN')}
+                  Generated: {new Date(report.generated_at || report.created_at).toLocaleString('en-IN')}
                 </p>
               </div>
               <span className="flex items-center gap-1.5 px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm font-medium">
@@ -109,16 +166,20 @@ proposal is recommended for APPROVAL with a term loan facility of ₹2.5 Crore a
             {/* Download Buttons */}
             <div className="flex gap-3">
               <button
-                onClick={() => alert('Download DOCX — connect to API in production')}
-                className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium"
+                onClick={() => handleDownload('docx')}
+                disabled={downloading === 'docx'}
+                className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 text-sm font-medium"
               >
-                <Download className="w-4 h-4" /> Download Word
+                {downloading === 'docx' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                Download Word
               </button>
               <button
-                onClick={() => alert('Download PDF — connect to API in production')}
-                className="flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm font-medium"
+                onClick={() => handleDownload('pdf')}
+                disabled={downloading === 'pdf'}
+                className="flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50 text-sm font-medium"
               >
-                <Download className="w-4 h-4" /> Download PDF
+                {downloading === 'pdf' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                Download PDF
               </button>
             </div>
           </div>
@@ -127,7 +188,7 @@ proposal is recommended for APPROVAL with a term loan facility of ₹2.5 Crore a
           <div className="bg-white rounded-xl shadow p-6">
             <h3 className="text-base font-semibold text-gray-800 mb-3">Report Sections</h3>
             <div className="space-y-2">
-              {(report.sections || demoReport.sections).map((section, idx) => (
+              {(report.sections || defaultSections).map((section, idx) => (
                 <div
                   key={idx}
                   className="flex items-center justify-between p-3 bg-gray-50 rounded-lg"
@@ -143,19 +204,50 @@ proposal is recommended for APPROVAL with a term loan facility of ₹2.5 Crore a
           <div className="bg-white rounded-xl shadow p-6">
             <h3 className="text-base font-semibold text-gray-800 mb-3">Executive Summary Preview</h3>
             <div className="prose prose-sm max-w-none text-gray-700 leading-relaxed whitespace-pre-line">
-              {report.executive_summary || demoReport.executive_summary}
+              {report.executive_summary || report.content || 'Executive summary will appear here once the report is fully generated.'}
             </div>
           </div>
 
           {/* Regenerate */}
-          <div className="text-center">
+          <div className="text-center flex items-center justify-center gap-4">
             <button
               onClick={() => setReport(null)}
               className="text-sm text-primary-600 hover:underline"
             >
               ← Generate a new report
             </button>
+            <button
+              onClick={handleGenerate}
+              disabled={generating}
+              className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-primary-600"
+            >
+              <RefreshCw className={`w-4 h-4 ${generating ? 'animate-spin' : ''}`} />
+              {generating ? 'Regenerating...' : 'Regenerate'}
+            </button>
           </div>
+
+          {/* Previous Reports */}
+          {existingReports.length > 1 && (
+            <div className="bg-white rounded-xl shadow p-6">
+              <h3 className="text-base font-semibold text-gray-800 mb-3">Previous Reports</h3>
+              <div className="space-y-2">
+                {existingReports.slice(1).map((r, idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => setReport(r)}
+                    className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left"
+                  >
+                    <span className="text-sm text-gray-700">
+                      {r.title || `CAM Report #${existingReports.length - idx}`}
+                    </span>
+                    <span className="text-xs text-gray-400">
+                      {new Date(r.generated_at || r.created_at).toLocaleDateString('en-IN')}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

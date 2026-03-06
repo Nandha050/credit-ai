@@ -1,18 +1,13 @@
 services:
-  # ── PostgreSQL ──────────────────────────────────────────
+  # ── MongoDB ─────────────────────────────────────────────
   db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: credit_ai
-      POSTGRES_USER: credit_user
-      POSTGRES_PASSWORD: credit_pass
+    image: mongo:7
     ports:
-      - "5432:5432"
+      - "27017:27017"
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      - mongodata:/data/db
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U credit_user -d credit_ai"]
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
       interval: 5s
       retries: 5
 
@@ -21,7 +16,8 @@ services:
     build: ./backend
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://credit_user:credit_pass@db:5432/credit_ai
+      MONGO_URL: mongodb://db:27017/credit_ai
+      MONGO_DB_NAME: credit_ai
     ports:
       - "8000:8000"
     volumes:
@@ -41,7 +37,19 @@ services:
     depends_on:
       - backend
 
+  # ── Mongo Express (DB viewer) ───────────────────────────
+  mongo-express:
+    image: mongo-express:latest
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://db:27017/
+      ME_CONFIG_BASICAUTH: "false"
+    ports:
+      - "8081:8081"
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
-  pgdata:
+  mongodata:
   uploads:
   reports:

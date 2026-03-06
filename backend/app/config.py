@@ -14,13 +14,18 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "change-me"
     API_V1_PREFIX: str = "/api/v1"
 
-    # ── Database ──────────────────────────────────────────
-    DATABASE_URL: str = "postgresql+asyncpg://credit_user:credit_pass@localhost:5432/credit_ai"
-    DATABASE_URL_SYNC: str = "postgresql://credit_user:credit_pass@localhost:5432/credit_ai"
+    # ── Database (MongoDB) ─────────────────────────────────
+    MONGO_URL: str = "mongodb://localhost:27017/credit_ai"
+    MONGO_DB_NAME: str = "credit_ai"
 
-    # ── OpenAI / LLM ─────────────────────────────────────
-    OPENAI_API_KEY: str = ""
-    OPENAI_MODEL: str = "gpt-4"
+    # ── OpenRouter / LLM ─────────────────────────────────
+    OPENROUTER_API_KEY: str = ""
+    OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+
+    # Model assignments per pipeline stage
+    MODEL_INGESTION: str = "google/gemini-2.0-flash-001"
+    MODEL_RESEARCH: str = "x-ai/grok-4.1-fast"
+    MODEL_MEMO: str = "anthropic/claude-3.5-sonnet"
 
     # ── External APIs ─────────────────────────────────────
     SERPAPI_KEY: str = ""
@@ -34,7 +39,7 @@ class Settings(BaseSettings):
     ALLOWED_ORIGINS: str = "http://localhost:5173"
 
     class Config:
-        env_file = ".env"
+        env_file = (".env", "../.env")
         env_file_encoding = "utf-8"
 
     @property

@@ -38,10 +38,13 @@ class SectorRiskAnalyzer:
 
     async def fetch_sector_news_sentiment(self, sector: str) -> dict[str, Any]:
         """Fetch recent news about the sector and compute basic sentiment."""
-        from app.services.news_crawler import NewsCrawler
+        try:
+            from app.services.news_crawler import NewsCrawler
 
-        crawler = NewsCrawler()
-        articles = await crawler.search_newsapi(f"{sector} industry India outlook", days_back=30)
+            crawler = NewsCrawler()
+            articles = await crawler.search_newsapi(f"{sector} industry India outlook", days_back=30)
+        except Exception:
+            articles = []
 
         if not articles:
             return {"sentiment": "neutral", "article_count": 0, "headlines": []}

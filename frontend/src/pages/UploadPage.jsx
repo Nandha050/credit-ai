@@ -1,9 +1,15 @@
 import React, { useState, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useDropzone } from 'react-dropzone';
-import { Upload, FileText, CheckCircle, Loader2, AlertCircle } from 'lucide-react';
-import { uploadDocuments, createCompany } from '../services/api';
+import { Upload, FileText, CheckCircle, Loader2, AlertCircle, Plus, Trash2 } from 'lucide-react';
+import { uploadDocuments, createCompany, computeRiskScore, runResearch, getDocumentsStatus, createNote } from '../services/api';
+import { useCompany } from '../context/CompanyContext';
+
+const DD_CATEGORIES = ['management', 'market', 'financial', 'legal', 'operational', 'other'];
 
 export default function UploadPage() {
+  const navigate = useNavigate();
+  const { selectCompany } = useCompany();
   const [companyName, setCompanyName] = useState('');
   const [cin, setCin] = useState('');
   const [industry, setIndustry] = useState('');
@@ -13,8 +19,25 @@ export default function UploadPage() {
   const [loanPurpose, setLoanPurpose] = useState('');
   const [files, setFiles] = useState([]);
   const [uploading, setUploading] = useState(false);
+  const [status, setStatus] = useState('');
   const [results, setResults] = useState(null);
   const [error, setError] = useState(null);
+
+  // Due diligence notes
+  const [ddNotes, setDdNotes] = useState([]);
+  const [newNote, setNewNote] = useState({ author: '', category: 'other', content: '' });
+  const [showNoteForm, setShowNoteForm] = useState(false);
+
+  const addNote = () => {
+    if (!newNote.content.trim()) return;
+    setDdNotes((prev) => [...prev, { ...newNote, id: Date.now() }]);
+    setNewNote({ author: '', category: 'other', content: '' });
+    setShowNoteForm(false);
+  };
+
+  const removeNote = (id) => {
+    setDdNotes((prev) => prev.filter((n) => n.id !== id));
+  };
 
   const onDrop = useCallback((acceptedFiles) => {
     setFiles((prev) => [...prev, ...acceptedFiles]);
@@ -34,25 +57,101 @@ export default function UploadPage() {
 
     setUploading(true);
     setError(null);
+    setStatus('Creating company record...');
 
     try {
-      // Create company first
+      // Step 1: Create or find company
+      const promoterList = promoters ? promoters.split(',').map((s) => s.trim()) : [];
       const companyRes = await createCompany({
         name: companyName,
         cin: cin || undefined,
         industry: industry || undefined,
         sector: sector || undefined,
-        promoter_names: promoters ? promoters.split(',').map((s) => s.trim()) : [],
+        promoter_names: promoterList,
         loan_amount_requested: loanAmount ? parseFloat(loanAmount) : undefined,
         loan_purpose: loanPurpose || undefined,
       });
-      const companyId = companyRes.data.id;
+      const companyData = companyRes.data;
+      const companyId = companyData.id;
 
-      // Upload documents
+      // Save company to context
+      selectCompany(companyData);
+
+      // Step 1b: Save due diligence notes
+      if (ddNotes.length > 0) {
+        setStatus('Saving due diligence notes...');
+        for (const note of ddNotes) {
+          try {
+            await createNote({
+              company_id: companyId,
+              author: note.author || 'Credit Officer',
+              category: note.category,
+              content: note.content,
+            });
+          } catch { /* non-critical */ }
+        }
+      }
+
+      // Step 2: Upload documents
+      setStatus('Uploading and processing documents...');
       const uploadRes = await uploadDocuments(companyId, files);
       setResults(uploadRes.data);
+
+      // Step 3: Wait for document processing to complete (poll every 2s, max 90s)
+      setStatus('Extracting financial data from documents (Docling + LLM)...');
+      let extractedFinancials = {};
+      for (let i = 0; i < 45; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        try {
+          const statusRes = await getDocumentsStatus(companyId);
+          const docStatus = statusRes.data;
+          if (docStatus.status !== 'processing') {
+            extractedFinancials = docStatus.extracted_financials || {};
+            break;
+          }
+        } catch {
+          break;
+        }
+      }
+
+      // Step 4: Run risk scoring with extracted financials
+      setStatus('Running AI risk analysis...');
+      try {
+        await computeRiskScore({
+          company_id: companyId,
+          financials: extractedFinancials,
+          sector: sector || 'other',
+          company_name: companyName,
+          promoter_names: promoterList,
+          requested_amount: loanAmount ? parseFloat(loanAmount) : 0,
+          due_diligence_notes: ddNotes.map((n) => ({ category: n.category, content: n.content })),
+        });
+      } catch {
+        // Risk scoring may fail if model not trained — that's ok
+      }
+
+      // Step 5: Run research and persist to DB
+      setStatus('Running deep research — news, litigation, regulatory...');
+      try {
+        await runResearch({
+          company_name: companyName,
+          company_id: companyId,
+          promoters: promoterList,
+          sector: sector || 'other',
+        });
+      } catch {
+        // Research may fail without API keys — that's ok
+      }
+
+      setStatus('Complete! Redirecting to dashboard...');
+
+      // Navigate to dashboard after short delay
+      setTimeout(() => {
+        navigate('/dashboard');
+      }, 1500);
     } catch (err) {
       setError(err.response?.data?.detail || 'Upload failed. Please try again.');
+      setStatus('');
     } finally {
       setUploading(false);
     }
@@ -64,7 +163,7 @@ export default function UploadPage() {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <h1 className="text-2xl font-bold text-gray-900 mb-6">Upload Company Documents</h1>
+      <h1 className="text-2xl font-bold text-gray-900 mb-6">Upload & Analyze Company</h1>
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Company Info */}
@@ -223,6 +322,109 @@ export default function UploadPage() {
           )}
         </div>
 
+        {/* Due Diligence Notes */}
+        <div className="bg-white rounded-xl shadow p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-semibold text-gray-800">Due Diligence Notes</h2>
+            <button
+              type="button"
+              onClick={() => setShowNoteForm(!showNoteForm)}
+              className="flex items-center gap-1 px-3 py-1.5 bg-primary-600 text-white rounded-lg hover:bg-primary-700 text-sm font-medium"
+            >
+              <Plus className="w-4 h-4" /> Add Note
+            </button>
+          </div>
+          <p className="text-xs text-gray-400 mb-3">
+            Add qualitative observations about management quality, market position, legal risks, or operational concerns.
+          </p>
+
+          {showNoteForm && (
+            <div className="border-l-4 border-primary-500 bg-gray-50 rounded-lg p-4 mb-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">Author</label>
+                  <input
+                    type="text"
+                    value={newNote.author}
+                    onChange={(e) => setNewNote({ ...newNote, author: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                    placeholder="Your name"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">Category</label>
+                  <select
+                    value={newNote.category}
+                    onChange={(e) => setNewNote({ ...newNote, category: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                  >
+                    {DD_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c.charAt(0).toUpperCase() + c.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <textarea
+                value={newNote.content}
+                onChange={(e) => setNewNote({ ...newNote, content: e.target.value })}
+                rows={3}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 mb-3"
+                placeholder="Enter your qualitative observation about the company, management, or market..."
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={addNote}
+                  disabled={!newNote.content.trim()}
+                  className="px-3 py-1.5 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 text-sm font-medium"
+                >
+                  Save Note
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowNoteForm(false)}
+                  className="px-3 py-1.5 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200 text-sm"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {ddNotes.length > 0 ? (
+            <div className="space-y-2">
+              {ddNotes.map((note) => (
+                <div key={note.id} className="flex items-start justify-between p-3 bg-gray-50 rounded-lg">
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="text-xs bg-primary-100 text-primary-700 px-2 py-0.5 rounded-full font-medium">
+                        {note.category}
+                      </span>
+                      {note.author && (
+                        <span className="text-xs text-gray-500">by {note.author}</span>
+                      )}
+                    </div>
+                    <p className="text-sm text-gray-700">{note.content}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeNote(note.id)}
+                    className="text-gray-400 hover:text-red-500 ml-2"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-gray-400 text-center py-4">
+              No notes added yet. Click "Add Note" to record observations.
+            </p>
+          )}
+        </div>
+
         {/* Error */}
         {error && (
           <div className="flex items-center gap-2 p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
@@ -239,7 +441,7 @@ export default function UploadPage() {
         >
           {uploading ? (
             <>
-              <Loader2 className="w-5 h-5 animate-spin" /> Processing...
+              <Loader2 className="w-5 h-5 animate-spin" /> {status || 'Processing...'}
             </>
           ) : (
             <>

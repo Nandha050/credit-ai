@@ -434,6 +434,11 @@ class RiskScorer:
             "due_diligence": dd_reasons,
         }
 
+        # Flatten reasons into a single list for the API response
+        flat_reasons = []
+        for category_reasons in all_reasons.values():
+            flat_reasons.extend(category_reasons)
+
         # Build explicit decision explanation
         decision_explanation = self._build_decision_explanation(
             decision, overall, grade, all_reasons, loan_calc,
@@ -465,7 +470,7 @@ class RiskScorer:
             "shap_values": shap_values,
             "feature_importance": feature_importance,
             "explanation": llm_explanation,
-            "risk_reasons": all_reasons,
+            "risk_reasons": flat_reasons,
             "gst_risk": gst_risk,
             "banking_health_score": bh_score,
         }

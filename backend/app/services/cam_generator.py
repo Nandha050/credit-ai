@@ -381,19 +381,126 @@ class CAMGenerator:
         doc.save(str(word_path))
         logger.info(f"CAM Word report saved: {word_path}")
 
-        # ── Save PDF (via WeasyPrint) ─────────────────────
+        # ── Save PDF (via fpdf2) ──────────────────────────
         pdf_path = self.reports_dir / f"CAM_{safe_name}_{timestamp}.pdf"
         try:
-            from weasyprint import HTML
-            # Convert docx text representation to basic HTML for PDF
-            html_content = self._build_html(data, company_name)
-            HTML(string=html_content).write_pdf(str(pdf_path))
+            from fpdf import FPDF
+            from fpdf.enums import XPos, YPos
+
+            def _latin(text: str) -> str:
+                return str(text).encode("latin-1", "replace").decode("latin-1")
+
+            col1 = 50
+
+            pdf = FPDF()
+            pdf.set_auto_page_break(auto=True, margin=20)
+            pdf.add_page()
+
+            def _nl():
+                """Move cursor to next line at left margin."""
+                pdf.set_x(pdf.l_margin)
+
+            def _row(label: str, value: str):
+                """Render a two-column bordered row."""
+                _nl()
+                pdf.cell(col1, 6, _latin(label), border=1, new_x=XPos.RIGHT)
+                pdf.cell(pdf.epw - col1, 6, _latin(value), border=1, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+            def _heading(text: str):
+                pdf.set_font("Helvetica", "B", 13)
+                _nl()
+                pdf.cell(pdf.epw, 9, text, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                pdf.set_font("Helvetica", "", 9)
+
+            def _paragraph(text: str):
+                _nl()
+                pdf.multi_cell(pdf.epw, 5, _latin(text), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+            # Title
+            pdf.set_font("Helvetica", "B", 18)
+            pdf.cell(pdf.epw, 12, "CREDIT APPRAISAL MEMORANDUM", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.set_font("Helvetica", "B", 14)
+            pdf.cell(pdf.epw, 10, _latin(company_name), align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.set_font("Helvetica", "", 10)
+            pdf.cell(pdf.epw, 7, f"Date: {datetime.now().strftime('%B %d, %Y')}", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.cell(pdf.epw, 7, "CONFIDENTIAL", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.ln(8)
+
+            # Executive Summary
+            _heading("1. Executive Summary")
+            summary = data.get("executive_summary", "Pending")
+            for line in summary.split("\n"):
+                _paragraph(line)
+            pdf.ln(4)
+
+            # Company Profile
+            _heading("2. Company Profile")
+            for field, val in [
+                ("Name", company.get("name")),
+                ("CIN", company.get("cin")),
+                ("Industry", company.get("industry")),
+                ("Sector", company.get("sector")),
+                ("Promoters", ", ".join(company.get("promoter_names", []))),
+            ]:
+                _row(field, val or "N/A")
+            pdf.ln(4)
+
+            # Financial highlights
+            financials = data.get("financials", [])
+            if financials:
+                latest = financials[-1] if isinstance(financials, list) else financials
+                _heading("3. Key Financial Metrics")
+                for label, key in [("Revenue", "revenue"), ("EBITDA", "ebitda"),
+                                   ("Net Profit", "net_profit"), ("Total Assets", "total_assets"),
+                                   ("Equity", "equity")]:
+                    v = latest.get(key, 0)
+                    _row(label, f"INR {v:,.2f}" if isinstance(v, (int, float)) else str(v))
+                pdf.ln(4)
+
+            # Risk Assessment
+            risk = data.get("risk_score", {})
+            if risk:
+                _heading("6. Risk Assessment (Five Cs)")
+                _nl()
+                pdf.cell(pdf.epw, 6, f"Overall Score: {risk.get('overall_score', 'N/A')}/100  |  Grade: {risk.get('risk_grade', 'N/A')}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                pdf.cell(pdf.epw, 6, f"Decision: {str(risk.get('decision', 'N/A')).upper()}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                pdf.ln(2)
+
+                for label, key in [("Character", "character_score"), ("Capacity", "capacity_score"),
+                                   ("Capital", "capital_score"), ("Collateral", "collateral_score"),
+                                   ("Conditions", "conditions_score")]:
+                    _row(label, str(risk.get(key, "N/A")))
+                pdf.ln(3)
+
+                expl = risk.get("explanation", "")
+                if expl:
+                    pdf.set_font("Helvetica", "B", 11)
+                    _nl()
+                    pdf.cell(pdf.epw, 7, "Risk Explanation", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                    pdf.set_font("Helvetica", "", 9)
+                    for line in expl.split("\n"):
+                        _paragraph(line)
+
+            # Recommendation
+            pdf.add_page()
+            _heading("9. Lending Recommendation")
+            if risk:
+                dec_expl = risk.get("decision_explanation", "")
+                if dec_expl:
+                    _paragraph(dec_expl)
+                    pdf.ln(3)
+                _row("Loan Amount", f"INR {risk.get('recommended_amount', 0):,.2f}")
+                _row("Interest Rate", f"{risk.get('recommended_rate', 'N/A')}%")
+                _row("Tenure", f"{risk.get('recommended_tenure', 'N/A')} months")
+
+            pdf.output(str(pdf_path))
             logger.info(f"CAM PDF report saved: {pdf_path}")
         except ImportError:
-            logger.warning("WeasyPrint not installed — PDF generation skipped.")
+            logger.warning("fpdf2 not installed — PDF generation skipped.")
             pdf_path = None
         except Exception as e:
-            logger.error(f"PDF generation failed: {e}")
+            import traceback
+            logger.error(f"PDF generation failed: {e}\n{traceback.format_exc()}")
             pdf_path = None
 
         return {

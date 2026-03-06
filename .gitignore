@@ -33,3 +33,7 @@ reports/
 
 # Docker
 *.log
+
+# Sample PDF generator (testing only — do not push)
+scripts/generate_sample_pdfs.py
+scripts/sample_docs/

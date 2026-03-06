@@ -4,10 +4,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
-from app.models.database import init_db
+from app.models.database import connect_db, close_db
 from app.api.routes import documents, analysis, risk, research, cam, due_diligence
 
 settings = get_settings()
@@ -17,8 +16,9 @@ settings = get_settings()
 async def lifespan(app: FastAPI):
     """Startup / shutdown lifecycle."""
     settings.ensure_dirs()
-    await init_db()
+    await connect_db()
     yield
+    await close_db()
 
 
 app = FastAPI(

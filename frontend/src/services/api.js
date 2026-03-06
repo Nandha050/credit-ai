@@ -18,9 +18,18 @@ export const uploadDocuments = (companyId, files) => {
 export const getDocuments = (companyId) =>
   api.get(`/documents/${companyId}`);
 
+export const getDocumentsStatus = (companyId) =>
+  api.get(`/documents-status/${companyId}`);
+
 // ── Company / Analysis ───────────────────────────────────
 export const createCompany = (data) =>
   api.post('/companies', data);
+
+export const listCompanies = () =>
+  api.get('/companies');
+
+export const getCompany = (companyId) =>
+  api.get(`/companies/${companyId}`);
 
 export const getCompanyAnalysis = (companyId) =>
   api.get(`/company-analysis/${companyId}`);
@@ -51,6 +60,9 @@ export const generateCAM = (companyId) =>
 
 export const getCAMReports = (companyId) =>
   api.get(`/cam-reports/${companyId}`);
+
+export const downloadCAM = (reportId, format = 'pdf') =>
+  api.get(`/cam-report/download/${reportId}?format=${format}`, { responseType: 'blob' });
 
 // ── Due Diligence ────────────────────────────────────────
 export const createNote = (data) =>

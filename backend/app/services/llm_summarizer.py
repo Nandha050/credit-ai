@@ -1,30 +1,52 @@
-"""LLM Summarizer — uses LangChain + OpenAI to summarize research findings."""
+"""LLM Summarizer — uses OpenRouter (Claude) to summarize research findings."""
 
 from __future__ import annotations
 
 import logging
 from typing import Any
 
-from langchain_openai import ChatOpenAI
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
-
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
+
+try:
+    from openai import AsyncOpenAI
+    LLM_AVAILABLE = bool(settings.OPENROUTER_API_KEY)
+except ImportError:
+    LLM_AVAILABLE = False
+
+
+def _get_memo_client() -> AsyncOpenAI | None:
+    """Create an OpenRouter client for memo/summary tasks (Claude 3.5 Sonnet)."""
+    if not LLM_AVAILABLE:
+        return None
+    return AsyncOpenAI(
+        api_key=settings.OPENROUTER_API_KEY,
+        base_url=settings.OPENROUTER_BASE_URL,
+    )
 
 
 class LLMSummarizer:
     """Generate concise summaries and insights using LLM."""
 
     def __init__(self):
-        self.llm = ChatOpenAI(
-            model=settings.OPENAI_MODEL,
-            api_key=settings.OPENAI_API_KEY,
+        self._client = _get_memo_client()
+
+    async def _chat(self, system: str, user: str, max_tokens: int = 800) -> str:
+        """Helper: send a chat completion request via OpenRouter."""
+        if not self._client:
+            raise RuntimeError("LLM not available")
+        response = await self._client.chat.completions.create(
+            model=settings.MODEL_MEMO,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
             temperature=0.2,
+            max_tokens=max_tokens,
         )
-        self.parser = StrOutputParser()
+        return response.choices[0].message.content.strip()
 
     async def summarize_news(self, articles: list[dict[str, Any]], company_name: str) -> str:
         """Summarize news articles into a concise research brief."""
@@ -36,9 +58,8 @@ class LLMSummarizer:
             for a in articles[:15]
         )
 
-        prompt = ChatPromptTemplate.from_messages([
-            ("system", "You are a senior credit analyst reviewing news about a company for a credit appraisal."),
-            ("human", """Summarize the following news articles about {company_name} into a
+        system = "You are a senior credit analyst reviewing news about a company for a credit appraisal."
+        user = f"""Summarize the following news articles about {company_name} into a
 structured research brief for a Credit Appraisal Memo. Highlight:
 1. Key positive developments
 2. Key risks or concerns
@@ -46,13 +67,15 @@ structured research brief for a Credit Appraisal Memo. Highlight:
 4. Market sentiment
 
 Articles:
-{articles}
+{articles_text}
 
-Provide a concise, professional summary in 200-300 words."""),
-        ])
+Provide a concise, professional summary in 200-300 words."""
 
-        chain = prompt | self.llm | self.parser
-        return await chain.ainvoke({"company_name": company_name, "articles": articles_text})
+        try:
+            return await self._chat(system, user)
+        except Exception as e:
+            logger.error("LLM summarize_news failed: %s", e)
+            return f"News summary unavailable (LLM error). {len(articles)} articles found."
 
     async def summarize_litigation(self, cases: list[dict[str, Any]], company_name: str) -> str:
         """Summarize litigation findings."""
@@ -65,49 +88,54 @@ Provide a concise, professional summary in 200-300 words."""),
             for c in cases[:10]
         )
 
-        prompt = ChatPromptTemplate.from_messages([
-            ("system", "You are a legal risk analyst."),
-            ("human", """Analyze the following litigation/legal findings for {company_name}.
+        system = "You are a legal risk analyst."
+        user = f"""Analyze the following litigation/legal findings for {company_name}.
 Assess overall legal risk and potential impact on creditworthiness.
 
 Cases:
-{cases}
+{cases_text}
 
-Provide a professional summary in 150-200 words with risk rating (Low/Medium/High/Critical)."""),
-        ])
+Provide a professional summary in 150-200 words with risk rating (Low/Medium/High/Critical)."""
 
-        chain = prompt | self.llm | self.parser
-        return await chain.ainvoke({"company_name": company_name, "cases": cases_text})
+        try:
+            return await self._chat(system, user)
+        except Exception as e:
+            logger.error("LLM summarize_litigation failed: %s", e)
+            return f"Litigation summary unavailable (LLM error). {len(cases)} cases found."
 
     async def generate_executive_summary(self, analysis_data: dict[str, Any]) -> str:
         """Generate an executive summary for a CAM report."""
-        prompt = ChatPromptTemplate.from_messages([
-            ("system", "You are a senior credit officer at a commercial bank."),
-            ("human", """Generate a professional Executive Summary for a Credit Appraisal Memo using:
+        system = "You are a senior credit officer at a commercial bank."
+        user = f"""Generate a professional Executive Summary for a Credit Appraisal Memo using:
 
-Company: {company_name}
-Industry: {industry}
-Risk Score: {risk_score}/100 (Grade: {risk_grade})
-Decision: {decision}
-Recommended Amount: ₹{recommended_amount}
+Company: {analysis_data.get('company_name', 'N/A')}
+Industry: {analysis_data.get('industry', 'N/A')}
+Risk Score: {analysis_data.get('risk_score', 'N/A')}/100 (Grade: {analysis_data.get('risk_grade', 'N/A')})
+Decision: {analysis_data.get('decision', 'N/A')}
+Recommended Amount: ₹{analysis_data.get('recommended_amount', 'N/A')}
 Key Financial Metrics:
-{financial_summary}
+{analysis_data.get('financial_summary', 'N/A')}
 
 Research Summary:
-{research_summary}
+{analysis_data.get('research_summary', 'N/A')}
 
 Write a 300-400 word executive summary suitable for a credit committee presentation.
-Cover: company overview, financial health, risk assessment, and recommendation."""),
-        ])
+Cover: company overview, financial health, risk assessment, and recommendation."""
 
-        chain = prompt | self.llm | self.parser
-        return await chain.ainvoke(analysis_data)
+        try:
+            return await self._chat(system, user, max_tokens=1200)
+        except Exception as e:
+            logger.error("LLM generate_executive_summary failed: %s", e)
+            return "Executive summary unavailable (LLM error). Please review raw data."
 
     async def generate_risk_explanation(self, shap_data: dict[str, Any], risk_score: float) -> str:
         """Generate a plain-language explanation of the risk score."""
-        prompt = ChatPromptTemplate.from_messages([
-            ("system", "You are an AI explainability specialist in credit risk."),
-            ("human", """Explain this credit risk score of {risk_score}/100 in plain language for a
+        shap_summary = "\n".join(
+            f"- {k}: {v}" for k, v in shap_data.items()
+        ) if shap_data else "No SHAP data available."
+
+        system = "You are an AI explainability specialist in credit risk."
+        user = f"""Explain this credit risk score of {risk_score}/100 in plain language for a
 credit officer. Use the following SHAP feature contributions:
 
 {shap_summary}
@@ -117,17 +145,15 @@ Explain:
 2. Top 3 factors reducing risk
 3. Overall assessment
 
-Keep it concise (150-200 words) and professional."""),
-        ])
+Keep it concise (150-200 words) and professional."""
 
-        shap_summary = "\n".join(
-            f"- {k}: {v}" for k, v in shap_data.items()
-        ) if shap_data else "No SHAP data available."
+        try:
+            return await self._chat(system, user)
+        except Exception as e:
+            logger.error("LLM generate_risk_explanation failed: %s", e)
+            return f"Risk explanation unavailable (LLM error). Score: {risk_score}/100."
 
-        chain = prompt | self.llm | self.parser
-        return await chain.ainvoke({"risk_score": risk_score, "shap_summary": shap_summary})
-
-    # ── New: Due-diligence impact summarization ──────────────────────
+    # ── Due-diligence impact summarization ───────────────────────────
     async def summarize_due_diligence_impact(
         self,
         dd_notes: list[dict[str, Any]],
@@ -170,36 +196,30 @@ Keep it concise (150-200 words) and professional."""),
                 f"Risk Flags: {', '.join(mca_data.get('risk_flags', []))}"
             )
 
-        prompt = ChatPromptTemplate.from_messages([
-            ("system",
-             "You are a senior credit risk analyst assessing how due-diligence "
-             "findings should influence the credit decision for an Indian corporate loan."),
-            ("human", """Assess the due-diligence impact for {company_name}:
+        system = ("You are a senior credit risk analyst assessing how due-diligence "
+                   "findings should influence the credit decision for an Indian corporate loan.")
+        user = f"""Assess the due-diligence impact for {company_name}:
 
 Credit Officer Notes:
-{notes}
+{notes_text}
 
 GST Analysis:
-{gst}
+{gst_text or "Not assessed"}
 
 Bank Statement Analysis:
-{banking}
+{bank_text or "Not assessed"}
 
 MCA / Regulatory Findings:
-{mca}
+{mca_text or "Not assessed"}
 
 Provide a structured 200-300 word impact assessment covering:
 1. Severity of issues found (Low / Medium / High / Critical)
 2. How they affect each of the Five Cs of Credit
 3. Recommended adjustments (raise rate, lower limit, add conditions, reject)
-Keep it professional and actionable."""),
-        ])
+Keep it professional and actionable."""
 
-        chain = prompt | self.llm | self.parser
-        return await chain.ainvoke({
-            "company_name": company_name,
-            "notes": notes_text,
-            "gst": gst_text or "Not assessed",
-            "banking": bank_text or "Not assessed",
-            "mca": mca_text or "Not assessed",
-        })
+        try:
+            return await self._chat(system, user, max_tokens=1000)
+        except Exception as e:
+            logger.error("LLM summarize_due_diligence_impact failed: %s", e)
+            return "Due-diligence impact summary unavailable (LLM error)."

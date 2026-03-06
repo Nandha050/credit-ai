@@ -34,9 +34,13 @@ class NewsCrawler:
             "num": num_results,
         }
         async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.get("https://serpapi.com/search", params=params)
-            resp.raise_for_status()
-            data = resp.json()
+            try:
+                resp = await client.get("https://serpapi.com/search", params=params)
+                resp.raise_for_status()
+                data = resp.json()
+            except Exception as e:
+                logger.warning(f"SerpAPI request failed: {e}")
+                return []
 
         articles: list[dict[str, Any]] = []
         for item in data.get("news_results", []):
@@ -65,9 +69,13 @@ class NewsCrawler:
             "apiKey": self.news_key,
         }
         async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.get("https://newsapi.org/v2/everything", params=params)
-            resp.raise_for_status()
-            data = resp.json()
+            try:
+                resp = await client.get("https://newsapi.org/v2/everything", params=params)
+                resp.raise_for_status()
+                data = resp.json()
+            except Exception as e:
+                logger.warning(f"NewsAPI request failed: {e}")
+                return []
 
         articles: list[dict[str, Any]] = []
         for item in data.get("articles", []):

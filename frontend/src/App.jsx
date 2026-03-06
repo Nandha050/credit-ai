@@ -4,8 +4,8 @@ import Sidebar from './components/Sidebar';
 import UploadPage from './pages/UploadPage';
 import RiskDashboard from './pages/RiskDashboard';
 import AIInsights from './pages/AIInsights';
-import DueDiligence from './pages/DueDiligence';
 import CAMReport from './pages/CAMReport';
+import DueDiligence from './pages/DueDiligence';
 
 export default function App() {
   return (
@@ -17,8 +17,8 @@ export default function App() {
           <Route path="/upload" element={<UploadPage />} />
           <Route path="/dashboard" element={<RiskDashboard />} />
           <Route path="/insights" element={<AIInsights />} />
-          <Route path="/due-diligence" element={<DueDiligence />} />
           <Route path="/cam-report" element={<CAMReport />} />
+          <Route path="/due-diligence" element={<DueDiligence />} />
         </Routes>
       </main>
     </div>

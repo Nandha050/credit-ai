@@ -1,57 +1,103 @@
-import React, { useState } from 'react';
-import { FileSearch, Plus, Trash2, Save } from 'lucide-react';
-import { createNote } from '../services/api';
+import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { FileSearch, Plus, Trash2, Save, Loader2, AlertCircle } from 'lucide-react';
+import { useCompany } from '../context/CompanyContext';
+import { createNote, getNotes, deleteNote } from '../services/api';
 
 const CATEGORIES = ['management', 'market', 'financial', 'legal', 'operational', 'other'];
 
 export default function DueDiligence() {
-  const [notes, setNotes] = useState([
-    {
-      id: '1',
-      author: 'Ravi Kumar',
-      category: 'management',
-      content:
-        'Promoter has 18 years of experience in the steel industry. Previous venture was successfully exited. No adverse CIBIL remarks.',
-      created_at: '2025-12-01T10:30:00Z',
-    },
-    {
-      id: '2',
-      author: 'Priya Singh',
-      category: 'financial',
-      content:
-        'Verified bank statements show consistent cash inflows. Operating account shows healthy average monthly balance of ₹1.2 Cr.',
-      created_at: '2025-12-02T14:15:00Z',
-    },
-  ]);
-
+  const navigate = useNavigate();
+  const { company } = useCompany();
+  const [notes, setNotes] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [newNote, setNewNote] = useState({ author: '', category: 'other', content: '' });
   const [showForm, setShowForm] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  const handleAdd = async () => {
-    if (!newNote.content.trim()) return;
-    const note = {
-      id: Date.now().toString(),
-      ...newNote,
-      created_at: new Date().toISOString(),
-    };
-    setNotes((prev) => [note, ...prev]);
-    setNewNote({ author: '', category: 'other', content: '' });
-    setShowForm(false);
+  useEffect(() => {
+    if (!company) {
+      setLoading(false);
+      return;
+    }
+    loadNotes();
+  }, [company]);
 
-    // Also persist via API (fire-and-forget for demo)
+  const loadNotes = async () => {
+    setLoading(true);
     try {
-      await createNote({
-        company_id: '00000000-0000-0000-0000-000000000000',
-        ...newNote,
-      });
+      const res = await getNotes(company.id);
+      setNotes(res.data || []);
     } catch {
-      // Silently handle — offline mode
+      setNotes([]);
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleDelete = (id) => {
-    setNotes((prev) => prev.filter((n) => n.id !== id));
+  const handleAdd = async () => {
+    if (!newNote.content.trim()) return;
+    setSaving(true);
+    try {
+      const res = await createNote({
+        company_id: company.id,
+        ...newNote,
+      });
+      // Prepend the new note (use returned data if available, otherwise construct locally)
+      const saved = res.data || {
+        id: Date.now().toString(),
+        ...newNote,
+        created_at: new Date().toISOString(),
+      };
+      setNotes((prev) => [saved, ...prev]);
+      setNewNote({ author: '', category: 'other', content: '' });
+      setShowForm(false);
+    } catch {
+      // Optimistic add on failure
+      setNotes((prev) => [
+        { id: Date.now().toString(), ...newNote, created_at: new Date().toISOString() },
+        ...prev,
+      ]);
+      setNewNote({ author: '', category: 'other', content: '' });
+      setShowForm(false);
+    } finally {
+      setSaving(false);
+    }
   };
+
+  const handleDelete = async (id) => {
+    setNotes((prev) => prev.filter((n) => n.id !== id));
+    try {
+      await deleteNote(id);
+    } catch {
+      // Already removed from UI
+    }
+  };
+
+  if (!company) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full text-center py-20">
+        <AlertCircle className="w-16 h-16 text-gray-300 mb-4" />
+        <h2 className="text-xl font-semibold text-gray-700 mb-2">No Company Selected</h2>
+        <p className="text-gray-500 mb-6">Upload documents first to add due diligence notes.</p>
+        <button
+          onClick={() => navigate('/upload')}
+          className="px-6 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 font-medium"
+        >
+          Upload Documents
+        </button>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-full py-20">
+        <Loader2 className="w-8 h-8 animate-spin text-primary-600 mr-3" />
+        <span className="text-gray-600">Loading notes...</span>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-4xl mx-auto">
@@ -59,6 +105,9 @@ export default function DueDiligence() {
         <div className="flex items-center gap-3">
           <FileSearch className="w-7 h-7 text-primary-600" />
           <h1 className="text-2xl font-bold text-gray-900">Due Diligence Notes</h1>
+          <span className="px-3 py-1 bg-primary-100 text-primary-700 rounded-full text-sm font-medium">
+            {company.name}
+          </span>
         </div>
         <button
           onClick={() => setShowForm(!showForm)}
@@ -111,10 +160,11 @@ export default function DueDiligence() {
           <div className="flex gap-3">
             <button
               onClick={handleAdd}
-              disabled={!newNote.content.trim()}
+              disabled={!newNote.content.trim() || saving}
               className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 text-sm font-medium"
             >
-              <Save className="w-4 h-4" /> Save Note
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              {saving ? 'Saving...' : 'Save Note'}
             </button>
             <button
               onClick={() => setShowForm(false)}
