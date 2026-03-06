@@ -1,4 +1,4 @@
-"""Research Engine — uses OpenRouter LLMs (Grok) for deep company research.
+"""Research Engine — OpenRouter (primary) + Gemini fallback for company research.
 
 Covers: news, fraud allegations, regulatory penalties, lawsuits, insolvency,
 and Indian regulatory context (RBI, SEBI, MCA, NCLT, CIBIL).
@@ -6,6 +6,7 @@ and Indian regulatory context (RBI, SEBI, MCA, NCLT, CIBIL).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -16,11 +17,25 @@ from app.config import get_settings
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
+# ── Primary: OpenRouter ──
 try:
     from openai import AsyncOpenAI
-    LLM_AVAILABLE = bool(settings.OPENROUTER_API_KEY)
+    OPENROUTER_AVAILABLE = bool(settings.OPENROUTER_API_KEY)
 except ImportError:
-    LLM_AVAILABLE = False
+    OPENROUTER_AVAILABLE = False
+
+# ── Fallback: Google Gemini ──
+try:
+    import google.generativeai as genai
+    if settings.GEMINI_API_KEY:
+        genai.configure(api_key=settings.GEMINI_API_KEY)
+        GEMINI_AVAILABLE = True
+    else:
+        GEMINI_AVAILABLE = False
+except ImportError:
+    GEMINI_AVAILABLE = False
+
+LLM_AVAILABLE = OPENROUTER_AVAILABLE or GEMINI_AVAILABLE
 
 
 def _strip_json_fences(text: str) -> str:
@@ -182,15 +197,60 @@ Return ONLY valid JSON."""
 
 
 class OpenAIResearchEngine:
-    """AI-powered research engine using OpenRouter (Grok)."""
+    """AI-powered research engine using OpenRouter (Grok) with Gemini fallback."""
 
     def __init__(self):
         self._client = None
-        if LLM_AVAILABLE:
+        self._gemini = None
+        if OPENROUTER_AVAILABLE:
             self._client = AsyncOpenAI(
                 api_key=settings.OPENROUTER_API_KEY,
                 base_url=settings.OPENROUTER_BASE_URL,
             )
+        if GEMINI_AVAILABLE:
+            self._gemini = genai.GenerativeModel(settings.MODEL_FALLBACK)
+
+    async def _llm_call(self, system: str, prompt: str, max_tokens: int = 2000, temperature: float = 0.3) -> str:
+        """Try OpenRouter, fall back to Gemini with retry on 429."""
+        # ── Primary: OpenRouter ──
+        if self._client:
+            try:
+                response = await self._client.chat.completions.create(
+                    model=settings.MODEL_RESEARCH,
+                    messages=[
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": prompt},
+                    ],
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+                return response.choices[0].message.content
+            except Exception as e:
+                logger.warning(f"OpenRouter research failed ({e}), trying Gemini fallback...")
+
+        # ── Fallback: Gemini with retry ──
+        if self._gemini:
+            full_prompt = system + "\n\n" + prompt
+            for attempt in range(3):
+                try:
+                    response = await asyncio.to_thread(
+                        self._gemini.generate_content,
+                        full_prompt,
+                        generation_config=genai.types.GenerationConfig(
+                            temperature=temperature,
+                            max_output_tokens=max_tokens,
+                        ),
+                    )
+                    return response.text
+                except Exception as e:
+                    if "429" in str(e) and attempt < 2:
+                        wait = (attempt + 1) * 3
+                        logger.warning(f"Gemini 429 rate limit, retrying in {wait}s (attempt {attempt + 1}/3)")
+                        await asyncio.sleep(wait)
+                        continue
+                    raise
+
+        raise RuntimeError("No LLM available for research")
 
     async def research_company(
         self,
@@ -198,9 +258,9 @@ class OpenAIResearchEngine:
         sector: str = "other",
         promoters: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Run comprehensive company research via OpenAI."""
-        if not self._client:
-            logger.warning("LLM not available — returning empty research")
+        """Run comprehensive company research."""
+        if not self._client and not self._gemini:
+            logger.warning("No LLM available — returning empty research")
             return self._empty_research()
 
         promoter_context = ""
@@ -216,18 +276,12 @@ class OpenAIResearchEngine:
         )
 
         try:
-            response = await self._client.chat.completions.create(
-                model=settings.MODEL_RESEARCH,
-                messages=[
-                    {"role": "system", "content": "You are a senior credit research analyst. Provide thorough, factual research. Return valid JSON only."},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.3,
-                max_tokens=2000,
+            content = await self._llm_call(
+                "You are a senior credit research analyst. Provide thorough, factual research. Return valid JSON only.",
+                prompt,
             )
-            content = _strip_json_fences(response.choices[0].message.content)
-            data = json.loads(content)
-            return data
+            content = _strip_json_fences(content)
+            return json.loads(content)
         except Exception as e:
             logger.error(f"Company research failed: {e}")
             return self._empty_research()
@@ -237,8 +291,8 @@ class OpenAIResearchEngine:
         company_name: str,
         sector: str = "other",
     ) -> dict[str, Any]:
-        """Research regulatory status via OpenAI."""
-        if not self._client:
+        """Research regulatory status."""
+        if not self._client and not self._gemini:
             return self._empty_regulatory()
 
         prompt = REGULATORY_RESEARCH_PROMPT.replace(
@@ -248,24 +302,20 @@ class OpenAIResearchEngine:
         )
 
         try:
-            response = await self._client.chat.completions.create(
-                model=settings.MODEL_RESEARCH,
-                messages=[
-                    {"role": "system", "content": "You are an Indian regulatory compliance expert. Return valid JSON only."},
-                    {"role": "user", "content": prompt},
-                ],
+            content = await self._llm_call(
+                "You are an Indian regulatory compliance expert. Return valid JSON only.",
+                prompt,
                 temperature=0.2,
-                max_tokens=2000,
             )
-            content = _strip_json_fences(response.choices[0].message.content)
+            content = _strip_json_fences(content)
             return json.loads(content)
         except Exception as e:
             logger.error(f"Regulatory research failed: {e}")
             return self._empty_regulatory()
 
     async def analyze_sector(self, sector: str) -> dict[str, Any]:
-        """Sector risk analysis via OpenAI."""
-        if not self._client:
+        """Sector risk analysis."""
+        if not self._client and not self._gemini:
             from app.services.sector_risk_analyzer import SectorRiskAnalyzer
             analyzer = SectorRiskAnalyzer()
             profile = analyzer.get_sector_profile(sector)
@@ -282,16 +332,13 @@ class OpenAIResearchEngine:
         prompt = SECTOR_ANALYSIS_PROMPT.replace("{sector}", sector)
 
         try:
-            response = await self._client.chat.completions.create(
-                model=settings.MODEL_RESEARCH,
-                messages=[
-                    {"role": "system", "content": "You are an Indian macro-economic analyst. Return valid JSON only."},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.2,
+            content = await self._llm_call(
+                "You are an Indian macro-economic analyst. Return valid JSON only.",
+                prompt,
                 max_tokens=1500,
+                temperature=0.2,
             )
-            content = _strip_json_fences(response.choices[0].message.content)
+            content = _strip_json_fences(content)
             return json.loads(content)
         except Exception as e:
             logger.error(f"Sector analysis failed: {e}")

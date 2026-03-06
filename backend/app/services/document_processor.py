@@ -1,4 +1,4 @@
-"""Document Intelligence — PyMuPDF + pdfplumber + Tesseract OCR + LLM extraction.
+"""Document Processor — PyMuPDF + pdfplumber + Tesseract OCR + LLM extraction.
 
 Uses pdfplumber for table extraction, PyMuPDF for text, Tesseract for scanned
 PDFs, and OpenRouter LLM (primary) with Gemini fallback for extraction.
@@ -18,7 +18,7 @@ from app.config import get_settings
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
-# ── Primary: OpenRouter (AsyncOpenAI) ──
+# ── Primary: OpenRouter via openai SDK ──
 try:
     from openai import AsyncOpenAI
     OPENROUTER_AVAILABLE = bool(settings.OPENROUTER_API_KEY)
@@ -195,7 +195,7 @@ Return ONLY valid JSON."""
 
 
 def _get_openrouter_client() -> AsyncOpenAI | None:
-    """Create an OpenRouter AsyncOpenAI client."""
+    """Create an OpenRouter client (uses openai SDK with custom base_url)."""
     if not OPENROUTER_AVAILABLE:
         return None
     return AsyncOpenAI(
@@ -211,6 +211,29 @@ def _get_gemini_fallback():
     return genai.GenerativeModel(settings.MODEL_FALLBACK)
 
 
+async def _gemini_generate(model, prompt: str, max_tokens: int = 2000, temperature: float = 0.1) -> str:
+    """Call Gemini with retry on 429 rate-limit errors."""
+    for attempt in range(3):
+        try:
+            response = await asyncio.to_thread(
+                model.generate_content,
+                prompt,
+                generation_config=genai.types.GenerationConfig(
+                    temperature=temperature,
+                    max_output_tokens=max_tokens,
+                ),
+            )
+            return response.text
+        except Exception as e:
+            if "429" in str(e) and attempt < 2:
+                wait = (attempt + 1) * 3
+                logger.warning(f"Gemini 429 rate limit, retrying in {wait}s (attempt {attempt + 1}/3)")
+                await asyncio.sleep(wait)
+                continue
+            raise
+    raise RuntimeError("Gemini retries exhausted")
+
+
 def _strip_json_fences(text: str) -> str:
     """Remove markdown code fences from LLM output."""
     text = text.strip()
@@ -219,7 +242,7 @@ def _strip_json_fences(text: str) -> str:
     return text.strip()
 
 
-class DoclingProcessor:
+class DocumentProcessor:
     """Process documents using PyMuPDF + pdfplumber + Tesseract + LLM extraction."""
 
     def __init__(self):
@@ -314,15 +337,13 @@ class DoclingProcessor:
             logger.warning("No LLM available — falling back to regex extraction")
             return await self._regex_fallback(text)
 
-        # Gemini Flash has 1M context — use generous limits
         full_text = text[:80000]
         if tables:
             table_text = "\n\n--- TABLES ---\n" + "\n\n".join(t[:5000] for t in tables[:20])
             full_text = full_text + table_text[:40000]
 
         prompt = FINANCIAL_EXTRACTION_PROMPT.replace("{document_text}", full_text)
-        system_msg = ("You are a financial data extraction expert specializing in Indian "
-                      "corporate documents. Always return valid JSON.")
+        system_msg = "You are a financial data extraction expert specializing in Indian corporate documents. Always return valid JSON."
 
         # ── Primary: OpenRouter ──
         if self._llm:
@@ -347,15 +368,8 @@ class DoclingProcessor:
         if self._gemini:
             try:
                 full_prompt = system_msg + "\n\n" + prompt
-                response = await asyncio.to_thread(
-                    self._gemini.generate_content,
-                    full_prompt,
-                    generation_config=genai.types.GenerationConfig(
-                        temperature=0.1,
-                        max_output_tokens=2000,
-                    ),
-                )
-                content = _strip_json_fences(response.text)
+                content = await _gemini_generate(self._gemini, full_prompt, max_tokens=2000)
+                content = _strip_json_fences(content)
                 data = json.loads(content)
                 logger.info(f"Gemini fallback extracted {len([k for k, v in data.items() if v is not None])} fields")
                 return data
@@ -403,15 +417,8 @@ class DoclingProcessor:
         if self._gemini:
             try:
                 full_prompt = system_msg + "\n\n" + prompt
-                response = await asyncio.to_thread(
-                    self._gemini.generate_content,
-                    full_prompt,
-                    generation_config=genai.types.GenerationConfig(
-                        temperature=0.1,
-                        max_output_tokens=1000,
-                    ),
-                )
-                content = _strip_json_fences(response.text)
+                content = await _gemini_generate(self._gemini, full_prompt, max_tokens=1000)
+                content = _strip_json_fences(content)
                 return json.loads(content)
             except Exception as e:
                 logger.error(f"Gemini fallback GST analysis also failed: {e}")
@@ -452,15 +459,8 @@ class DoclingProcessor:
         if self._gemini:
             try:
                 full_prompt = system_msg + "\n\n" + prompt
-                response = await asyncio.to_thread(
-                    self._gemini.generate_content,
-                    full_prompt,
-                    generation_config=genai.types.GenerationConfig(
-                        temperature=0.1,
-                        max_output_tokens=1000,
-                    ),
-                )
-                content = _strip_json_fences(response.text)
+                content = await _gemini_generate(self._gemini, full_prompt, max_tokens=1000)
+                content = _strip_json_fences(content)
                 return json.loads(content)
             except Exception as e:
                 logger.error(f"Gemini fallback bank analysis also failed: {e}")
@@ -497,15 +497,8 @@ class DoclingProcessor:
         # ── Fallback: Gemini ──
         if self._gemini:
             try:
-                response = await asyncio.to_thread(
-                    self._gemini.generate_content,
-                    classify_prompt,
-                    generation_config=genai.types.GenerationConfig(
-                        temperature=0,
-                        max_output_tokens=20,
-                    ),
-                )
-                return response.text.strip().lower().replace(" ", "_")
+                content = await _gemini_generate(self._gemini, classify_prompt, max_tokens=20, temperature=0)
+                return content.strip().lower().replace(" ", "_")
             except Exception as e:
                 logger.error(f"Gemini fallback doc-type detection also failed: {e}")
 
@@ -567,3 +560,7 @@ class DoclingProcessor:
             "gst_analysis": gst_analysis,
             "banking_analysis": banking_analysis,
         }
+
+
+# Backward compatibility alias
+DoclingProcessor = DocumentProcessor

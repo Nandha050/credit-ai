@@ -22,14 +22,14 @@ class Settings(BaseSettings):
     OPENROUTER_API_KEY: str = ""
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
 
-    # ── Google Gemini (native API) ────────────────────────
+    # ── Google Gemini (fallback) ─────────────────────────
     GEMINI_API_KEY: str = ""
 
     # Model assignments per pipeline stage
     MODEL_INGESTION: str = "google/gemini-2.0-flash-001"
     MODEL_RESEARCH: str = "x-ai/grok-4.1-fast"
     MODEL_MEMO: str = "anthropic/claude-3.5-sonnet"
-    MODEL_FALLBACK: str = "gemini-2.5-flash-lite"
+    MODEL_FALLBACK: str = "gemini-2.0-flash"
 
     # ── External APIs ─────────────────────────────────────
     SERPAPI_KEY: str = ""

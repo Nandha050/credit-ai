@@ -16,7 +16,7 @@ from app.models.orm import (
     _new_id,
 )
 from app.models.schemas import DocumentUploadResponse, DocumentOut, _mongo_to_out
-from app.services.document_intelligence import DoclingProcessor
+from app.services.document_processor import DocumentProcessor
 
 router = APIRouter()
 settings = get_settings()
@@ -24,7 +24,7 @@ settings = get_settings()
 
 async def _process_document(file_path: str, doc_id: str, company_id: str):
     """Background task: Docling OCR/parse → LLM extraction → persist to DB."""
-    processor = DoclingProcessor()
+    processor = DocumentProcessor()
     db = get_db()
 
     try:

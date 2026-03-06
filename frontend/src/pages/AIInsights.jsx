@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Brain, AlertTriangle, TrendingDown, TrendingUp, Info, Loader2, AlertCircle } from 'lucide-react';
 import { useCompany } from '../context/CompanyContext';
-import { getCompanyAnalysis, getRiskScore } from '../services/api';
+import { getCompanyAnalysis, getRiskScore, runResearch } from '../services/api';
 
 const severityConfig = {
   low: { color: 'text-green-600', bg: 'bg-green-50', border: 'border-green-200' },
@@ -208,33 +208,39 @@ export default function AIInsights() {
       let financials = [];
       let research = null;
 
-      // Load analysis (includes news, litigation, risk from DB)
-      try {
-        const analysisRes = await getCompanyAnalysis(company.id);
-        financials = analysisRes.data.financials || [];
-        if (analysisRes.data.risk_score) riskData = analysisRes.data.risk_score;
+      // Load analysis + risk in parallel (fast DB reads)
+      const [analysisResult, riskResult] = await Promise.allSettled([
+        getCompanyAnalysis(company.id),
+        getRiskScore(company.id),
+      ]);
 
-        // Build research-like object from DB data (no extra API call)
-        const dbNews = analysisRes.data.news || [];
-        const dbLitigation = analysisRes.data.litigation || [];
-        if (dbNews.length > 0 || dbLitigation.length > 0) {
-          research = {
-            news: dbNews,
-            litigation: dbLitigation,
-            sector_risk: analysisRes.data.risk_score?.sector_risk || null,
-          };
-        }
-      } catch { /* ignore */ }
-
-      // Load risk score directly if not in analysis
-      if (!riskData) {
-        try {
-          const riskRes = await getRiskScore(company.id);
-          riskData = riskRes.data;
-        } catch { /* ignore */ }
+      if (analysisResult.status === 'fulfilled') {
+        financials = analysisResult.value.data.financials || [];
+        if (analysisResult.value.data.risk_score) riskData = analysisResult.value.data.risk_score;
+      }
+      if (!riskData && riskResult.status === 'fulfilled') {
+        riskData = riskResult.value.data;
       }
 
-      setInsights(buildInsights(riskData, financials, research));
+      // Show insights immediately from DB data, then try research in background
+      setInsights(buildInsights(riskData, financials, null));
+      setLoading(false);
+
+      // Research is slow — run with a 30s timeout, update insights when done
+      try {
+        const researchPromise = runResearch({
+          company_name: company.name,
+          company_id: company.id,
+          promoters: company.promoter_names || [],
+          sector: company.sector || 'other',
+        });
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('timeout')), 30000)
+        );
+        const researchRes = await Promise.race([researchPromise, timeoutPromise]);
+        research = researchRes.data;
+        setInsights(buildInsights(riskData, financials, research));
+      } catch { /* research timed out or failed — page already shows DB insights */ }
     } catch {
       setInsights([{
         type: 'anomaly',
@@ -242,7 +248,6 @@ export default function AIInsights() {
         detail: 'Could not fetch data from the backend. Make sure the backend is running.',
         severity: 'medium',
       }]);
-    } finally {
       setLoading(false);
     }
   };

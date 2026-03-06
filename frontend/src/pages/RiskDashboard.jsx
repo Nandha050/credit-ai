@@ -7,7 +7,7 @@ import FinancialChart from '../components/FinancialChart';
 import LitigationCard from '../components/LitigationCard';
 import NewsSentiment from '../components/NewsSentiment';
 import { useCompany } from '../context/CompanyContext';
-import { getCompanyAnalysis, getRiskScore } from '../services/api';
+import { getCompanyAnalysis, getRiskScore, runResearch } from '../services/api';
 
 export default function RiskDashboard() {
   const navigate = useNavigate();
@@ -44,18 +44,39 @@ export default function RiskDashboard() {
       if (data.risk_score) {
         setRisk(data.risk_score);
       } else {
-        // Try fetching directly
         try {
           const riskRes = await getRiskScore(company.id);
           setRisk(riskRes.data);
         } catch {
-          // No risk score yet — use defaults
           setRisk(null);
+        }
+      }
+
+      // Show dashboard immediately with DB data
+      setLoading(false);
+
+      // Research is slow — run in background with 30s timeout, don't block UI
+      if ((!data.news || data.news.length === 0) && company.name) {
+        try {
+          const researchPromise = runResearch({
+            company_name: company.name,
+            company_id: company.id,
+            promoters: company.promoter_names || [],
+            sector: company.sector || 'other',
+          });
+          const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('timeout')), 30000)
+          );
+          const researchRes = await Promise.race([researchPromise, timeoutPromise]);
+          if (researchRes.data.news) setNews(researchRes.data.news.slice(0, 10));
+          if (researchRes.data.litigation) setLitigation(researchRes.data.litigation);
+          setResearch(researchRes.data);
+        } catch {
+          // Research timed out or failed — dashboard already shows DB data
         }
       }
     } catch (err) {
       setError('Failed to load dashboard data.');
-    } finally {
       setLoading(false);
     }
   };

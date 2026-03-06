@@ -88,12 +88,12 @@ class CAMGenerator:
         ]
         for item in toc_items:
             doc.add_paragraph(item, style="List Number")
-        doc.add_page_break()  # page break after TOC only
+        doc.add_page_break()
 
         # ── 1. Executive Summary ──────────────────────────
         self._add_heading(doc, "1. Executive Summary")
         doc.add_paragraph(data.get("executive_summary", "Executive summary pending."))
-        doc.add_paragraph()  # spacing
+        doc.add_page_break()
 
         # ── 2. Company Profile ────────────────────────────
         self._add_heading(doc, "2. Company Profile")
@@ -109,7 +109,7 @@ class CAMGenerator:
             ("Promoters", ", ".join(company.get("promoter_names", []))),
         ]
         self._add_table(doc, ["Field", "Details"], [[f, str(v or "N/A")] for f, v in profile_fields])
-        doc.add_paragraph()  # spacing
+        doc.add_page_break()
 
         # ── 3. Financial Analysis ─────────────────────────
         self._add_heading(doc, "3. Financial Analysis")
@@ -146,14 +146,14 @@ class CAMGenerator:
                     doc.add_paragraph(f"⚠ {an.get('message', str(an))}", style="List Bullet")
         else:
             doc.add_paragraph("Financial data not available.")
-        doc.add_paragraph()  # spacing
+        doc.add_page_break()
 
         # ── 4. GST & Bank Statement Analysis ──────────────
         self._add_heading(doc, "4. GST & Bank Statement Analysis")
 
         gst = data.get("gst_analysis", {})
         if gst:
-            self._add_heading(doc, "4.1 GST Analysis", level=2)
+            self._add_heading(doc, "4.1 GST Reconciliation (GSTR-2A vs 3B)", level=2)
             itc = gst.get("itc_reconciliation", {})
             if itc.get("status") == "analyzed":
                 itc_rows = [
@@ -163,55 +163,56 @@ class CAMGenerator:
                     ("Risk Level", itc.get("risk_level", "N/A").upper()),
                 ]
                 self._add_table(doc, ["Parameter", "Value"], itc_rows)
+                doc.add_paragraph(itc.get("message", ""))
+            else:
+                doc.add_paragraph("GST ITC reconciliation data not available.")
 
-            # Summary/detailed findings
-            summary_text = gst.get("risk_summary", "")
-            if summary_text:
-                doc.add_paragraph(summary_text)
+            rev_check = gst.get("revenue_consistency", {})
+            if rev_check.get("flags"):
+                self._add_heading(doc, "4.2 Revenue Consistency Check", level=2)
+                for flag in rev_check["flags"]:
+                    doc.add_paragraph(f"⚠ {flag.get('message', '')}", style="List Bullet")
 
-            # GST-2A vs 3B analysis
-            gstr_analysis = gst.get("gstr_2a_vs_3b_analysis", "")
-            if gstr_analysis:
-                doc.add_paragraph(gstr_analysis)
-
-            # Compliance score
-            comp_score = gst.get("compliance_score")
-            if comp_score:
-                doc.add_paragraph(f"GST Compliance Score: {comp_score}/100")
+            circular = gst.get("circular_trading", {})
+            if circular.get("risk_flag"):
+                self._add_heading(doc, "4.3 Circular Trading Alert", level=2)
+                doc.add_paragraph(f"⚠ {circular.get('message', 'Circular trading patterns detected.')}")
 
             gst_flags = gst.get("risk_flags", [])
             if gst_flags:
-                self._add_heading(doc, "4.2 GST Risk Flags", level=2)
+                self._add_heading(doc, "4.4 GST Risk Flags", level=2)
                 for flag in gst_flags:
-                    doc.add_paragraph(f"⚠ {flag}", style="List Bullet")
+                    doc.add_paragraph(f"• {flag}", style="List Bullet")
         else:
             doc.add_paragraph("GST analysis not performed.")
 
         banking = data.get("banking_analysis", {})
-        if banking and banking.get("banking_health_score"):
-            self._add_heading(doc, "4.3 Bank Statement Analysis", level=2)
-            bank_rows = [
-                ("Banking Health Score", f"{banking.get('banking_health_score', 'N/A')}/100"),
-                ("Average Bank Balance", f"₹{float(banking.get('average_bank_balance', 0) or 0):,.0f}"),
-                ("Cheque Return Ratio", f"{banking.get('cheque_return_ratio', 0)}%"),
-                ("Cash Flow Volatility", str(banking.get("cash_flow_volatility", "N/A"))),
-                ("Debt Servicing Capacity", str(banking.get("debt_servicing_capacity", "N/A"))),
-                ("Circular Transactions", "Detected" if banking.get("circular_transactions_detected") else "None"),
-            ]
-            self._add_table(doc, ["Metric", "Value"], bank_rows)
-
-            findings = banking.get("detailed_findings", "")
-            if findings:
-                doc.add_paragraph(findings)
-
-            bank_flags = banking.get("risk_flags", [])
+        if banking:
+            self._add_heading(doc, "4.5 Bank Statement Analysis", level=2)
+            health = banking.get("banking_health", {})
+            if health:
+                bank_rows = [
+                    ("Banking Health Score", f"{health.get('banking_health_score', 'N/A')}/100"),
+                    ("Average Bank Balance", f"₹{health.get('abb', 0):,.0f}"),
+                    ("Cheque Returns", str(health.get("cheque_returns", 0))),
+                    ("Inflow Consistency", f"{health.get('inflow_consistency', 0):.0%}"),
+                ]
+                self._add_table(doc, ["Metric", "Value"], bank_rows)
+            bank_flags = health.get("flags", [])
             if bank_flags:
                 for bf in bank_flags:
                     doc.add_paragraph(f"⚠ {bf}", style="List Bullet")
+
+            circular_txn = banking.get("circular_transaction_check", {})
+            if circular_txn.get("risk_flag"):
+                doc.add_paragraph(
+                    f"⚠ Circular transactions detected: {circular_txn.get('pattern_count', 0)} patterns found.",
+                    style="List Bullet",
+                )
         else:
             doc.add_paragraph("Bank statement analysis not performed.")
 
-        doc.add_paragraph()  # spacing
+        doc.add_page_break()
 
         # ── 5. Industry Analysis ──────────────────────────
         self._add_heading(doc, "5. Industry & Sector Analysis")
@@ -226,7 +227,7 @@ class CAMGenerator:
                 ("Risk Label", sector.get("risk_label", "N/A")),
             ]
             self._add_table(doc, ["Parameter", "Assessment"], [[r, v] for r, v in sector_rows])
-        doc.add_paragraph()  # spacing
+        doc.add_page_break()
 
         # ── 6. Risk Assessment ────────────────────────────
         self._add_heading(doc, "6. Risk Assessment (Five Cs of Credit)")
@@ -262,7 +263,7 @@ class CAMGenerator:
                 self._add_heading(doc, "6.4 Loan Limit Methodology", level=2)
                 doc.add_paragraph(loan_method)
 
-        doc.add_paragraph()  # spacing
+        doc.add_page_break()
 
         # ── 7. Research & Due Diligence ───────────────────
         self._add_heading(doc, "7. Research & Due Diligence")
@@ -302,7 +303,7 @@ class CAMGenerator:
                     f"{note.get('content', '')}"
                 )
 
-        doc.add_paragraph()  # spacing
+        doc.add_page_break()
 
         # ── 8. Regulatory & Compliance Review ─────────────
         self._add_heading(doc, "8. Regulatory & Compliance Review")
@@ -346,7 +347,7 @@ class CAMGenerator:
         else:
             doc.add_paragraph("Credit bureau data not available.")
 
-        doc.add_paragraph()  # spacing
+        doc.add_page_break()
 
         # ── 9. Lending Recommendation ─────────────────────
         self._add_heading(doc, "9. Lending Recommendation")
@@ -448,67 +449,13 @@ class CAMGenerator:
             financials = data.get("financials", [])
             if financials:
                 latest = financials[-1] if isinstance(financials, list) else financials
-                _heading("3. Financial Analysis")
-
-                pdf.set_font("Helvetica", "B", 10)
-                _nl()
-                pdf.cell(pdf.epw, 7, "3.1 Key Financial Metrics", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-                pdf.set_font("Helvetica", "", 9)
+                _heading("3. Key Financial Metrics")
                 for label, key in [("Revenue", "revenue"), ("EBITDA", "ebitda"),
                                    ("Net Profit", "net_profit"), ("Total Assets", "total_assets"),
                                    ("Equity", "equity")]:
                     v = latest.get(key, 0)
                     _row(label, f"INR {v:,.2f}" if isinstance(v, (int, float)) else str(v))
-                pdf.ln(2)
-
-                pdf.set_font("Helvetica", "B", 10)
-                _nl()
-                pdf.cell(pdf.epw, 7, "3.2 Key Ratios", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-                pdf.set_font("Helvetica", "", 9)
-                for label, key in [("Current Ratio", "current_ratio"), ("Debt/Equity Ratio", "debt_equity_ratio"),
-                                   ("Interest Coverage", "interest_coverage"), ("Net Profit Margin", "net_profit_margin"),
-                                   ("Return on Equity", "return_on_equity"), ("Return on Assets", "return_on_assets")]:
-                    v = latest.get(key)
-                    _row(label, f"{v:.4f}" if v else "N/A")
                 pdf.ln(4)
-
-            # GST & Bank Statement Analysis
-            _heading("4. GST & Bank Statement Analysis")
-            gst = data.get("gst_analysis", {})
-            if gst and gst.get("risk_summary"):
-                _paragraph(str(gst.get("risk_summary", "")))
-                _row("ITC Mismatch %", str(gst.get("itc_mismatch_pct", "N/A")))
-                _row("Revenue Consistent", "Yes" if gst.get("revenue_consistent") else "No")
-                _row("Circular Trading Risk", "Yes" if gst.get("circular_trading_risk") else "No")
-            else:
-                _paragraph("GST analysis not performed.")
-
-            banking = data.get("banking_analysis", {})
-            if banking and banking.get("banking_health_score"):
-                pdf.ln(2)
-                pdf.set_font("Helvetica", "B", 10)
-                _nl()
-                pdf.cell(pdf.epw, 7, "Bank Statement Analysis", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-                pdf.set_font("Helvetica", "", 9)
-                _row("Banking Health Score", f"{banking.get('banking_health_score', 'N/A')}/100")
-                _row("Average Bank Balance", f"INR {float(banking.get('average_bank_balance', 0) or 0):,.0f}")
-                _row("Cheque Return Ratio", str(banking.get("cheque_return_ratio", "N/A")))
-                _row("Circular Transactions", "Yes" if banking.get("circular_transactions_detected") else "No")
-            else:
-                _paragraph("Bank statement analysis not performed.")
-            pdf.ln(4)
-
-            # Industry & Sector Analysis
-            _heading("5. Industry & Sector Analysis")
-            sector = data.get("sector_risk", {})
-            if sector:
-                _row("Sector", str(sector.get("sector", "N/A")))
-                _row("Base Risk", str(sector.get("base_risk", "N/A")))
-                _row("Adjusted Risk", str(sector.get("adjusted_risk", "N/A")))
-                _row("Growth Outlook", str(sector.get("growth_outlook", "N/A")))
-                _row("Cyclical", "Yes" if sector.get("is_cyclical") else "No")
-                _row("Risk Label", str(sector.get("risk_label", "N/A")))
-            pdf.ln(4)
 
             # Risk Assessment
             risk = data.get("risk_score", {})
@@ -533,74 +480,6 @@ class CAMGenerator:
                     pdf.set_font("Helvetica", "", 9)
                     for line in expl.split("\n"):
                         _paragraph(line)
-
-            pdf.ln(4)
-
-            # Research & Due Diligence
-            _heading("7. Research & Due Diligence")
-            litigation = data.get("litigation", [])
-            pdf.set_font("Helvetica", "B", 10)
-            _nl()
-            pdf.cell(pdf.epw, 7, "7.1 Litigation Review", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-            pdf.set_font("Helvetica", "", 9)
-            if litigation:
-                for c in litigation[:10]:
-                    _row(
-                        str(c.get("case_type", "N/A")),
-                        _latin((c.get("summary") or "N/A")[:80]),
-                    )
-            else:
-                _paragraph("No significant litigation found.")
-            pdf.ln(2)
-
-            news = data.get("news", [])
-            pdf.set_font("Helvetica", "B", 10)
-            _nl()
-            pdf.cell(pdf.epw, 7, "7.2 News Analysis", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-            pdf.set_font("Helvetica", "", 9)
-            if news:
-                for art in news[:5]:
-                    _paragraph(f"* {art.get('title', 'N/A')} -- {str(art.get('sentiment', 'neutral')).upper()}")
-            else:
-                _paragraph("No recent news found.")
-
-            dd_notes = data.get("due_diligence_notes", [])
-            if dd_notes:
-                pdf.ln(2)
-                pdf.set_font("Helvetica", "B", 10)
-                _nl()
-                pdf.cell(pdf.epw, 7, "7.3 Credit Officer Notes", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-                pdf.set_font("Helvetica", "", 9)
-                for note in dd_notes:
-                    _paragraph(
-                        f"[{str(note.get('category', 'general')).upper()}] ({note.get('author', 'Unknown')}): "
-                        f"{note.get('content', '')}"
-                    )
-            pdf.ln(4)
-
-            # Regulatory & Compliance
-            _heading("8. Regulatory & Compliance Review")
-            mca_data = data.get("mca_data", {})
-            ecourts_data = data.get("ecourts_data", {})
-            cibil_data = data.get("cibil_data", {})
-            if mca_data.get("results"):
-                _paragraph("MCA filing data available.")
-                for flag in mca_data.get("risk_flags", []):
-                    _paragraph(f"! {flag}")
-            else:
-                _paragraph("MCA filing data not available.")
-            if ecourts_data.get("cases"):
-                _paragraph(f"e-Courts cases found: {ecourts_data.get('total_found', 0)}")
-            else:
-                _paragraph("No e-Courts/tribunal cases found.")
-            if cibil_data.get("indicators"):
-                ratings = cibil_data.get("ratings_found", [])
-                if ratings:
-                    _paragraph(f"Ratings: {', '.join(str(r) for r in ratings)}")
-            else:
-                _paragraph("Credit bureau data not available.")
-
-            pdf.ln(4)
 
             # Recommendation
             pdf.add_page()

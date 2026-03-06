@@ -1,93 +1,137 @@
 # Credit AI Platform
 
-An AI-powered Credit Decisioning Engine that automates the preparation of **Credit Appraisal Memos (CAM)** for corporate lending. It ingests company financial documents, runs AI-driven research and risk analysis, and generates professional Word/PDF CAM reports — all through a modern React dashboard.
+AI-powered Credit Decisioning Engine that automates the preparation of **Credit Appraisal Memos (CAM)** for corporate lending. The platform ingests company financial documents, runs AI-driven research, computes risk scores using ML models, and generates professional CAM reports — all through an intuitive web interface.
+
+---
+
+## Table of Contents
+
+- [Features](#features)
+- [Architecture](#architecture)
+- [Project Structure](#project-structure)
+- [Tech Stack](#tech-stack)
+- [Prerequisites](#prerequisites)
+- [Getting Started](#getting-started)
+  - [Docker (Recommended)](#1-run-with-docker-recommended)
+  - [Local Development](#2-run-locally-development)
+- [Environment Variables](#environment-variables)
+- [API Reference](#api-reference)
+- [Core Modules](#core-modules)
+- [Usage Guide](#usage-guide)
+- [LLM Provider Strategy](#llm-provider-strategy)
+- [License](#license)
 
 ---
 
 ## Features
 
-- **Document Ingestion** — Upload PDFs (balance sheets, P&L, GST returns, bank statements, audit reports). Automatically extracts structured financial data using PyMuPDF, pdfplumber, Tesseract OCR, and LLM-based extraction.
-- **AI Research Agent** — Automated company research via Grok (OpenRouter): news, litigation, regulatory penalties, sector risk, MCA/RBI/SEBI analysis.
-- **Risk Scoring** — Five Cs evaluation (Character, Capacity, Capital, Collateral, Conditions) combined with an XGBoost ML model. SHAP explainability for every prediction.
-- **GST & Banking Analysis** — Automated GST ITC reconciliation, circular trading detection, bank statement health scoring, cheque return analysis.
-- **AI Insights** — LLM-generated insights combining financials, risk scores, research findings, and regulatory flags.
-- **CAM Report Generation** — Professional Word (.docx) and PDF reports with 9 sections: Executive Summary, Company Profile, Financial Analysis, GST/Banking, Industry Analysis, Research & Due Diligence, Risk Assessment, Regulatory, and Recommendation.
-- **Due Diligence Notes** — Credit officers can add qualitative notes categorized by risk type.
-- **Interactive Dashboard** — Risk gauge, Five Cs radar chart, financial trend charts, litigation alerts, and news sentiment feed.
+- **Document Ingestion** — Upload PDF financial statements, GST returns, bank statements, and ITRs. Automatic text extraction via PyMuPDF + pdfplumber with Tesseract OCR fallback for scanned documents.
+- **AI-Powered Data Extraction** — LLM-driven extraction of financial line items, GST data, bank transaction summaries, and document type classification.
+- **External Research** — Automated news aggregation (SerpAPI + NewsAPI), litigation checks, and sector risk analysis with LLM-generated executive summaries.
+- **Risk Scoring** — Dual-engine risk assessment combining Five Cs evaluation (Character, Capacity, Capital, Collateral, Conditions) with XGBoost ML predictions and SHAP explainability.
+- **CAM Report Generation** — One-click generation of professional Credit Appraisal Memos in Word (.docx) and PDF formats with full financial analysis, industry context, and risk recommendations.
+- **Due Diligence Notes** — Credit officers can add qualitative notes and observations to supplement AI findings.
+- **Real-time Dashboard** — Interactive risk dashboard with score gauge, Five Cs radar chart, financial charts, litigation alerts, and news sentiment feed.
 
 ---
 
 ## Architecture
 
 ```
+┌─────────────────────────────────────────────────────────────────┐
+│                        Frontend (React)                        │
+│                    Port 5173 │ Vite + Tailwind                 │
+├─────────────────────────────────────────────────────────────────┤
+│                      Nginx Reverse Proxy                       │
+├─────────────────────────────────────────────────────────────────┤
+│                      Backend API (FastAPI)                      │
+│                    Port 8000 │ Python 3.12                     │
+│  ┌──────────┐ ┌───────────┐ ┌──────────┐ ┌──────────────────┐ │
+│  │ Document  │ │ Research  │ │   Risk   │ │  CAM Generator   │ │
+│  │ Processor │ │  Agent    │ │  Scorer  │ │  (Word + PDF)    │ │
+│  └────┬─────┘ └─────┬─────┘ └────┬─────┘ └────────┬─────────┘ │
+│       │             │            │                 │           │
+│  ┌────▼─────────────▼────────────▼─────────────────▼─────────┐ │
+│  │              LLM Layer (OpenRouter + Gemini)               │ │
+│  │      Primary: OpenRouter │ Fallback: Google Gemini         │ │
+│  └───────────────────────────────────────────────────────────┘ │
+├─────────────────────────────────────────────────────────────────┤
+│              MongoDB 7  │  Port 27017  │  Database              │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Project Structure
+
+```
 credit-ai/
-├── backend/                          # FastAPI + Python backend
+├── backend/                           # FastAPI application
 │   ├── app/
-│   │   ├── api/routes/               # REST API endpoints
-│   │   │   ├── analysis.py           #   Companies + analysis
-│   │   │   ├── documents.py          #   Document upload + processing
-│   │   │   ├── research.py           #   AI research pipeline
-│   │   │   ├── risk.py               #   Risk score computation
-│   │   │   ├── cam.py                #   CAM report generation
-│   │   │   └── due_diligence.py      #   Due diligence notes
+│   │   ├── main.py                    # App entry point, CORS, lifespan
+│   │   ├── config.py                  # Pydantic Settings (.env loader)
+│   │   ├── api/routes/                # REST API endpoints
+│   │   │   ├── documents.py           #   /upload-documents, /documents
+│   │   │   ├── analysis.py            #   /companies, /company-analysis
+│   │   │   ├── risk.py                #   /risk-score
+│   │   │   ├── research.py            #   /research
+│   │   │   ├── cam.py                 #   /generate-cam, /cam-reports
+│   │   │   └── due_diligence.py       #   /due-diligence-notes
 │   │   ├── models/
-│   │   │   ├── database.py           #   MongoDB (Motor async) connection
-│   │   │   ├── orm.py                #   Document factory functions
-│   │   │   └── schemas.py            #   Pydantic request/response models
+│   │   │   ├── database.py            # Motor async MongoDB connection
+│   │   │   └── schemas.py             # Pydantic request/response models
 │   │   ├── services/
-│   │   │   ├── document_intelligence.py  #  PDF/OCR parsing + LLM extraction
-│   │   │   ├── document_parser.py        #  Regex-based document detection
-│   │   │   ├── ocr_processor.py          #  Tesseract OCR for scanned PDFs
-│   │   │   ├── financial_extractor.py    #  Regex financial line extraction
-│   │   │   ├── data_cleaner.py           #  Data normalization & validation
-│   │   │   ├── openai_research.py        #  Grok-powered company research
-│   │   │   ├── llm_summarizer.py         #  LLM summarization (news, litigation, exec summary)
-│   │   │   ├── risk_scorer.py            #  Five Cs + ML risk scoring
-│   │   │   ├── cam_generator.py          #  Word + PDF report generation
-│   │   │   ├── gst_analyzer.py           #  GST compliance analysis
-│   │   │   ├── bank_statement_analyzer.py#  Banking health analysis
-│   │   │   ├── news_crawler.py           #  SerpAPI/NewsAPI aggregation
-│   │   │   ├── litigation_checker.py     #  Legal dispute search
-│   │   │   ├── sector_risk_analyzer.py   #  Industry-level risk scoring
-│   │   │   └── mca_ecourts_checker.py    #  MCA/eCourts lookup
-│   │   ├── pipelines/
-│   │   │   ├── feature_engineering.py    #  20-feature ML input builder
-│   │   │   ├── model_training.py         #  XGBoost training + synthetic data
-│   │   │   ├── prediction_service.py     #  Load model & predict risk score
-│   │   │   └── explainability.py         #  SHAP feature explanations
-│   │   ├── config.py                 #   Pydantic settings (.env)
-│   │   └── main.py                   #   FastAPI app entry point
-│   ├── models/                       # Persisted ML models (.pkl)
-│   └── requirements.txt
-├── frontend/                         # React + Vite frontend
+│   │   │   ├── document_processor.py  # LLM-driven document intelligence
+│   │   │   ├── document_parser.py     # PyMuPDF + pdfplumber extraction
+│   │   │   ├── ocr_processor.py       # Tesseract OCR for scanned pages
+│   │   │   ├── financial_extractor.py # Regex + table financial parsing
+│   │   │   ├── data_cleaner.py        # Data normalisation & validation
+│   │   │   ├── bank_statement_analyzer.py # Bank statement analysis
+│   │   │   ├── gst_analyzer.py        # GST return analysis
+│   │   │   ├── news_crawler.py        # SerpAPI + NewsAPI aggregation
+│   │   │   ├── litigation_checker.py  # Legal dispute discovery
+│   │   │   ├── mca_ecourts_checker.py # MCA + eCourts lookup
+│   │   │   ├── sector_risk_analyzer.py# Industry-level risk scoring
+│   │   │   ├── openai_research.py     # LLM research engine
+│   │   │   ├── llm_summarizer.py      # LLM summaries & explanations
+│   │   │   ├── risk_scorer.py         # Five Cs + ML risk evaluation
+│   │   │   └── cam_generator.py       # Word/PDF report generation
+│   │   └── pipelines/
+│   │       ├── feature_engineering.py # 20-feature ML input builder
+│   │       ├── model_training.py      # XGBoost training pipeline
+│   │       ├── prediction_service.py  # Model loading & inference
+│   │       └── explainability.py      # SHAP feature explanations
+│   ├── models/                        # Persisted ML models (.pkl)
+│   ├── requirements.txt
+│   └── Dockerfile
+├── frontend/                          # React + Vite application
 │   ├── src/
 │   │   ├── pages/
-│   │   │   ├── UploadPage.jsx        #   Document upload + company registration
-│   │   │   ├── RiskDashboard.jsx     #   Main dashboard with KPIs & charts
-│   │   │   ├── AIInsights.jsx        #   AI-generated insights & risk flags
-│   │   │   ├── DueDiligence.jsx      #   Credit officer notes
-│   │   │   └── CAMReport.jsx         #   CAM preview & download
+│   │   │   ├── UploadPage.jsx         # Document upload + company info
+│   │   │   ├── RiskDashboard.jsx      # Main dashboard with all metrics
+│   │   │   ├── AIInsights.jsx         # AI-generated insights & analysis
+│   │   │   ├── DueDiligence.jsx       # Officer qualitative notes
+│   │   │   └── CAMReport.jsx          # Preview & download CAM report
 │   │   ├── components/
-│   │   │   ├── Sidebar.jsx           #   Navigation sidebar
-│   │   │   ├── ScoreGauge.jsx        #   Circular risk score gauge
-│   │   │   ├── FiveCsChart.jsx       #   Radar chart (Five Cs)
-│   │   │   ├── FinancialChart.jsx    #   Bar chart (revenue/EBITDA/profit)
-│   │   │   ├── LitigationCard.jsx    #   Litigation alerts panel
-│   │   │   └── NewsSentiment.jsx     #   News sentiment feed
-│   │   ├── context/
-│   │   │   └── CompanyContext.jsx    #   Global company state
+│   │   │   ├── Sidebar.jsx            # Navigation sidebar
+│   │   │   ├── ScoreGauge.jsx         # Circular risk score gauge
+│   │   │   ├── FiveCsChart.jsx        # Radar chart (Five Cs)
+│   │   │   ├── FinancialChart.jsx     # Bar chart (revenue/EBITDA/profit)
+│   │   │   ├── LitigationCard.jsx     # Litigation alerts panel
+│   │   │   └── NewsSentiment.jsx      # News sentiment feed
 │   │   ├── services/
-│   │   │   └── api.js               #   Axios API client
-│   │   ├── App.jsx
-│   │   ├── main.jsx
-│   │   └── index.css                #   Tailwind + custom styles
+│   │   │   └── api.js                 # Axios API client
+│   │   ├── App.jsx                    # Router + layout
+│   │   ├── main.jsx                   # React DOM entry
+│   │   └── index.css                  # Tailwind + custom styles
 │   ├── package.json
 │   ├── vite.config.js
-│   └── tailwind.config.js
-├── scripts/
-│   └── train_model.py               # Train XGBoost risk model
-├── docker-compose.yml
-├── .env.example
+│   ├── tailwind.config.js
+│   ├── Dockerfile
+│   └── nginx.conf
+├── docker-compose.yml                 # Full stack orchestration
+├── .env.example                       # Environment variable template
+├── .gitignore
 └── README.md
 ```
 
@@ -97,252 +141,313 @@ credit-ai/
 
 | Layer | Technology |
 |-------|-----------|
-| **Frontend** | React 18, Vite 5, Tailwind CSS, Recharts, Lucide Icons, React Router |
-| **Backend** | Python 3.12, FastAPI, Motor 3.6 (async MongoDB), Pydantic 2.9 |
-| **Database** | MongoDB (Docker or local) |
-| **LLM — Ingestion** | OpenRouter (`google/gemini-2.0-flash-001`) → Gemini fallback (`gemini-2.5-flash-lite`) |
-| **LLM — Research** | OpenRouter (`x-ai/grok-4.1-fast`) |
-| **LLM — Summarization** | OpenRouter (`anthropic/claude-3.5-sonnet`) → Gemini fallback (`gemini-2.5-flash-lite`) |
-| **ML/AI** | XGBoost, Scikit-learn, SHAP |
-| **Document Parsing** | PyMuPDF (fitz), pdfplumber, Tesseract OCR |
-| **Reports** | python-docx (Word), fpdf2 (PDF) |
+| **Frontend** | React 18, Vite 5, Tailwind CSS 3, Recharts, React Router 6, React Query, Lucide Icons |
+| **Backend** | Python 3.12, FastAPI 0.115, Pydantic 2.9, Uvicorn |
+| **Database** | MongoDB 7 (Motor 3.6 async driver) |
+| **LLM (Primary)** | OpenRouter API (Gemini Flash, Grok, Claude Sonnet) via OpenAI SDK |
+| **LLM (Fallback)** | Google Gemini API (gemini-2.0-flash) via google-generativeai |
+| **ML / AI** | XGBoost 2.1, Scikit-learn 1.5, SHAP 0.46, NumPy, Pandas |
+| **Document Processing** | PyMuPDF 1.24, pdfplumber 0.11, Tesseract OCR, python-docx |
+| **Web Research** | SerpAPI, NewsAPI, BeautifulSoup 4 |
+| **Vector Search** | FAISS |
+| **Report Generation** | python-docx, fpdf2 |
 | **DevOps** | Docker, Docker Compose |
-
----
-
-## LLM Fallback Strategy
-
-All LLM calls use a **primary → fallback** pattern to ensure reliability:
-
-| Pipeline Stage | Primary (OpenRouter) | Fallback (Google Gemini API) |
-|---|---|---|
-| Document Ingestion | `google/gemini-2.0-flash-001` | `gemini-2.5-flash-lite` |
-| Research | `x-ai/grok-4.1-fast` | — |
-| Memo & Summarization | `anthropic/claude-3.5-sonnet` | `gemini-2.5-flash-lite` |
-
-If OpenRouter fails (402 credit limit, timeout, or any error), the system automatically retries with the native Google Gemini API. This ensures the platform keeps working even when OpenRouter credits are low.
+| **DB Admin** | Mongo Express (port 8081) |
 
 ---
 
 ## Prerequisites
 
-- **Python 3.12+**
-- **Node.js 18+** and npm
-- **MongoDB** (via Docker or local install)
-- **Tesseract OCR** — install and add to PATH ([download](https://github.com/UB-Mannheim/tesseract/wiki))
-
-### API Keys Required
-
-| Key | Purpose | Get it from |
-|-----|---------|-------------|
-| `OPENROUTER_API_KEY` | LLM calls (Grok, Claude, Gemini via OpenRouter) | [openrouter.ai](https://openrouter.ai/) |
-| `GEMINI_API_KEY` | Fallback LLM (native Google API, free tier) | [aistudio.google.com](https://aistudio.google.com/apikey) |
-| `SERPAPI_KEY` | News search (optional) | [serpapi.com](https://serpapi.com/) |
-| `NEWSAPI_KEY` | News aggregation (optional) | [newsapi.org](https://newsapi.org/) |
+- **Docker & Docker Compose** (recommended) — or Python 3.12+ and Node.js 18+
+- **API Keys** (at least one LLM provider required):
+  - [OpenRouter API Key](https://openrouter.ai/) — primary LLM provider
+  - [Google Gemini API Key](https://aistudio.google.com/apikey) — fallback LLM provider (free tier: 1500 req/day)
+  - [SerpAPI Key](https://serpapi.com/) — for news and search aggregation
+  - [NewsAPI Key](https://newsapi.org/) — for news article search
+- **Tesseract OCR** (only for local dev) — install from [GitHub](https://github.com/tesseract-ocr/tesseract)
 
 ---
 
-## Quick Start
+## Getting Started
 
-### 1. Clone & Configure
+### 1. Run with Docker (Recommended)
 
 ```bash
-git clone <repo-url>
+# Clone the repository
+git clone <repository-url>
 cd credit-ai
+
+# Configure environment
 cp .env.example .env
-```
+# Edit .env and add your API keys (see Environment Variables section)
 
-Edit `.env` with your actual API keys:
-```env
-MONGO_URL=mongodb://localhost:27017/credit_ai
-MONGO_DB_NAME=credit_ai
-OPENROUTER_API_KEY=sk-or-v1-...
-GEMINI_API_KEY=AIza...
-SERPAPI_KEY=your_serpapi_key
-NEWSAPI_KEY=your_newsapi_key
-```
-
-### 2. Start MongoDB
-
-```bash
-docker run -d --name mongo-local -p 27017:27017 mongo:7
-```
-
-### 3. Backend Setup
-
-```bash
-cd backend
-python -m venv .venv
-
-# Activate virtual environment
-.venv\Scripts\activate        # Windows
-# source .venv/bin/activate   # Linux/Mac
-
-pip install -r requirements.txt
-
-# Train the ML risk model (generates synthetic data + XGBoost model)
-python ../scripts/train_model.py
-
-# Start the API server
-uvicorn app.main:app --reload --port 8000
-```
-
-The API will be available at **http://localhost:8000** with Swagger docs at **http://localhost:8000/docs**.
-
-### 4. Frontend Setup
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-The frontend will be available at **http://localhost:5173**.
-
-### 5. Run with Docker (Alternative)
-
-```bash
+# Build and start all services
 docker-compose up --build
 ```
 
-This starts MongoDB, Backend (port 8000), and Frontend (port 5173) together.
+This starts four services:
 
----
+| Service | URL | Description |
+|---------|-----|-------------|
+| **Frontend** | http://localhost:5173 | React web application |
+| **Backend API** | http://localhost:8000 | FastAPI REST server |
+| **API Docs** | http://localhost:8000/docs | Swagger interactive docs |
+| **Mongo Express** | http://localhost:8081 | MongoDB admin interface |
+| **MongoDB** | localhost:27017 | Database (internal) |
 
-## How to Use
+To stop all services:
 
-### Step 1: Upload Documents
+```bash
+docker-compose down
+```
 
-1. Open the app at **http://localhost:5173**
-2. Go to the **Upload** page from the sidebar
-3. Enter company details (name, CIN, sector, industry)
-4. Upload financial documents — supported types:
-   - Balance Sheets, Profit & Loss statements
-   - GST Returns (GSTR-1, GSTR-2A, GSTR-3B)
-   - Bank Statements
-   - Audit Reports, ITR, CMA Data
-   - Annual Reports, Credit Rating reports
-5. The system automatically extracts and structures financial data using AI
+To reset all data (removes database volumes):
 
-### Step 2: Run Research
+```bash
+docker-compose down -v
+```
 
-1. Navigate to the **Risk Dashboard** or **AI Insights** page
-2. Click the **Run Research** button (accessible from the research section)
-3. The AI agent researches the company: news, litigation, regulatory actions, sector analysis
-4. Results are saved to the database for future reference
+### 2. Run Locally (Development)
 
-### Step 3: Compute Risk Score
+#### Backend
 
-1. Go to **Risk Dashboard**
-2. The system computes a risk score (0–100) using:
-   - Five Cs of Credit framework
-   - XGBoost ML model trained on financial features
-   - SHAP explainability
-3. View the score, grade (AAA–D), and detailed breakdown
+```bash
+cd backend
 
-### Step 4: Review AI Insights
+# Create virtual environment
+python -m venv .venv
 
-1. Go to the **AI Insights** page
-2. View categorized insights: risks, positives, anomalies
-3. Insights are derived from financials, risk score, research data, and regulatory findings
+# Activate (Windows)
+.venv\Scripts\activate
 
-### Step 5: Add Due Diligence Notes
+# Activate (macOS/Linux)
+source .venv/bin/activate
 
-1. Go to **Due Diligence** page
-2. Add qualitative notes as a credit officer
-3. Categorize notes by type: financial, legal, operational, market, management, compliance, general
+# Install dependencies
+pip install -r requirements.txt
 
-### Step 6: Generate CAM Report
+# Set environment (Windows PowerShell)
+$env:PYTHONPATH = (Get-Location).Path
 
-1. Go to the **CAM Report** page
-2. Click **Generate CAM**
-3. Download as **Word (.docx)** or **PDF** format
-4. Report includes 9 sections covering the full credit appraisal
+# Start the server (with hot reload)
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```
 
----
+> **Note:** MongoDB must be running locally on port 27017. You can start just the DB with:
+> ```bash
+> docker-compose up db -d
+> ```
 
-## API Reference
+#### Frontend
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/v1/companies` | Register a new company |
-| `GET` | `/api/v1/companies` | List all companies |
-| `GET` | `/api/v1/companies/{id}` | Get company details |
-| `POST` | `/api/v1/upload-documents` | Upload documents (multipart form) |
-| `GET` | `/api/v1/documents/{company_id}` | List documents for a company |
-| `GET` | `/api/v1/documents-status/{company_id}` | Check document processing status |
-| `GET` | `/api/v1/company-analysis/{id}` | Full analysis (financials + risk + news + litigation) |
-| `POST` | `/api/v1/risk-score` | Compute a new risk score |
-| `GET` | `/api/v1/risk-score/{id}` | Get latest risk score |
-| `POST` | `/api/v1/research` | Run AI research pipeline |
-| `GET` | `/api/v1/research/news/{name}` | Search news for a company |
-| `GET` | `/api/v1/research/litigation/{name}` | Search litigation for a company |
-| `GET` | `/api/v1/research/sector/{sector}` | Analyze sector risk |
-| `POST` | `/api/v1/generate-cam` | Generate CAM report |
-| `GET` | `/api/v1/cam-reports/{company_id}` | List CAM reports |
-| `GET` | `/api/v1/cam-report/download/{id}` | Download CAM (Word/PDF) |
-| `POST` | `/api/v1/due-diligence-notes` | Add a due diligence note |
-| `GET` | `/api/v1/due-diligence-notes/{company_id}` | List notes for a company |
-| `DELETE` | `/api/v1/due-diligence-notes/{id}` | Delete a note |
+```bash
+cd frontend
 
-Full interactive docs: **http://localhost:8000/docs**
+# Install dependencies
+npm install
 
----
+# Start development server
+npm run dev
+```
 
-## Project Modules
+The frontend will be available at http://localhost:5173.
 
-### Document Intelligence (`document_intelligence.py`)
-- PyMuPDF for digital PDF text extraction
-- pdfplumber for table extraction
-- Tesseract OCR fallback for scanned documents
-- LLM-based structured financial data extraction (revenue, assets, liabilities, GST, banking)
-- Document type auto-detection (balance sheet, P&L, GST return, bank statement, etc.)
+#### Train ML Model (Optional)
 
-### AI Research Agent (`openai_research.py`)
-- Company research: news, fraud, regulatory penalties, lawsuits, insolvency, credit ratings
-- Regulatory research: RBI actions, MCA filings, SEBI orders, eCourts data
-- Sector risk analysis with industry benchmarking
+```bash
+cd backend
+python -m app.pipelines.model_training
+```
 
-### LLM Summarizer (`llm_summarizer.py`)
-- News summarization for credit context
-- Litigation risk assessment
-- Executive summary generation for CAM reports
-- Risk score explanation in plain language
-- Due diligence impact assessment
-
-### Risk Scoring Engine (`risk_scorer.py`)
-- Five Cs of Credit: Character, Capacity, Capital, Collateral, Conditions
-- XGBoost regression model with 20 engineered features
-- SHAP explainability for transparent decision-making
-- Risk grading: AAA, AA, A, BBB, BB, B, CCC, CC, C, D
-- Loan recommendation: amount, rate, tenure
-
-### CAM Report Generator (`cam_generator.py`)
-- Professional Word documents (python-docx)
-- PDF generation (fpdf2)
-- 9-section comprehensive report format
-- Financial tables, risk metrics, charts data
+This generates synthetic training data and saves the XGBoost model to `backend/models/risk_model.pkl`.
 
 ---
 
 ## Environment Variables
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `MONGO_URL` | MongoDB connection string | `mongodb://localhost:27017/credit_ai` |
-| `MONGO_DB_NAME` | Database name | `credit_ai` |
-| `OPENROUTER_API_KEY` | OpenRouter API key for LLM calls | — |
-| `OPENROUTER_BASE_URL` | OpenRouter base URL | `https://openrouter.ai/api/v1` |
-| `GEMINI_API_KEY` | Google Gemini API key (fallback) | — |
-| `MODEL_INGESTION` | Model for document extraction | `google/gemini-2.0-flash-001` |
-| `MODEL_RESEARCH` | Model for research | `x-ai/grok-4.1-fast` |
-| `MODEL_MEMO` | Model for summarization | `anthropic/claude-3.5-sonnet` |
-| `MODEL_FALLBACK` | Fallback model (native Gemini) | `gemini-2.5-flash-lite` |
-| `SERPAPI_KEY` | SerpAPI key for news search | — |
-| `NEWSAPI_KEY` | NewsAPI key | — |
-| `UPLOAD_DIR` | File upload directory | `./uploads` |
-| `REPORTS_DIR` | Generated reports directory | `./reports` |
-| `ALLOWED_ORIGINS` | CORS allowed origins | `http://localhost:5173` |
+Create a `.env` file in the project root with these variables:
+
+```env
+# ── MongoDB ──────────────────────────────────────────────
+MONGO_URL=mongodb://localhost:27017/credit_ai
+MONGO_DB_NAME=credit_ai
+
+# ── OpenRouter (Primary LLM) ────────────────────────────
+OPENROUTER_API_KEY=sk-or-v1-your-key-here
+OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+
+# ── Google Gemini (Fallback LLM) ────────────────────────
+GEMINI_API_KEY=your-gemini-api-key-here
+
+# ── LLM Model Assignments ───────────────────────────────
+MODEL_INGESTION=google/gemini-2.0-flash-001
+MODEL_RESEARCH=x-ai/grok-4.1-fast
+MODEL_MEMO=anthropic/claude-3.5-sonnet
+MODEL_FALLBACK=gemini-2.0-flash
+
+# ── External APIs ───────────────────────────────────────
+SERPAPI_KEY=your-serpapi-key
+NEWSAPI_KEY=your-newsapi-key
+
+# ── Storage ─────────────────────────────────────────────
+UPLOAD_DIR=./uploads
+REPORTS_DIR=./reports
+
+# ── CORS ────────────────────────────────────────────────
+ALLOWED_ORIGINS=http://localhost:5173
+
+# ── App ─────────────────────────────────────────────────
+APP_ENV=development
+SECRET_KEY=change-me-in-production
+```
+
+---
+
+## API Reference
+
+All endpoints are prefixed with `/api/v1`.
+
+### Documents
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/upload-documents` | Upload company documents (multipart form) |
+| `GET` | `/documents/{company_id}` | List all documents for a company |
+
+### Company Analysis
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/companies` | Register a new company for analysis |
+| `GET` | `/company-analysis/{company_id}` | Get full analysis (financials, documents, etc.) |
+
+### Risk Scoring
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/risk-score/{company_id}` | Get latest computed risk score |
+| `POST` | `/risk-score` | Compute a new risk score |
+
+### Research
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/research` | Run AI research (news, litigation, sector) |
+| `GET` | `/research/news/{company_id}` | Get cached news results |
+| `GET` | `/research/litigation/{company_id}` | Get cached litigation results |
+| `GET` | `/research/sector/{company_id}` | Get cached sector analysis |
+
+### CAM Reports
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/generate-cam` | Generate a Credit Appraisal Memo |
+| `GET` | `/cam-reports/{company_id}` | List generated CAM reports |
+| `GET` | `/cam-reports/download/{report_id}` | Download a CAM report file |
+
+### Due Diligence
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/due-diligence-notes` | Add a new due diligence note |
+| `GET` | `/due-diligence-notes/{company_id}` | List notes for a company |
+
+> **Interactive API Docs:** http://localhost:8000/docs (Swagger UI)
+
+---
+
+## Core Modules
+
+### 1. Document Processor
+
+Handles document upload and intelligent data extraction:
+
+- **PDF Parsing** — PyMuPDF for fast text extraction, pdfplumber for table extraction
+- **OCR** — Tesseract for scanned/image-based documents
+- **Financial Extraction** — Regex-based extraction of balance sheet and P&L line items
+- **LLM Intelligence** — Uses LLM to extract structured financial data, classify document types, analyze GST returns, and parse bank statements
+- **Data Cleaning** — Currency normalisation, validation, derived metrics, anomaly detection
+
+### 2. Research Agent
+
+Automated external research for credit assessment:
+
+- **News Crawler** — Aggregates news from SerpAPI and NewsAPI with deduplication
+- **Litigation Checker** — Searches for legal disputes, cases, and regulatory actions
+- **MCA/eCourts Checker** — Looks up Ministry of Corporate Affairs and eCourts data
+- **Sector Risk Analyzer** — Industry-level risk scoring with news sentiment overlay
+- **LLM Summarizer** — Generates executive summaries, risk explanations, and due diligence narratives from research data
+
+### 3. Risk Scoring Engine
+
+Dual-engine risk assessment:
+
+- **Five Cs Evaluation** — Scores across Character, Capacity, Capital, Collateral, and Conditions
+- **ML Pipeline** — XGBoost model trained on 20 engineered features
+- **SHAP Explainability** — Feature-level impact explanations for every prediction
+- **Output** — Risk score (0–100), credit grade (AAA–D), recommended loan amount, interest rate, and tenure
+
+### 4. CAM Report Generator
+
+Professional Credit Appraisal Memo creation:
+
+- **Word Document** — python-docx with structured formatting, tables, and charts
+- **PDF Export** — fpdf2 for PDF generation
+- **Sections Include:** Executive Summary, Company Profile, Financial Analysis (3-year), Industry & Sector Analysis, Risk Assessment, Recommendation with terms
+
+---
+
+## Usage Guide
+
+### Step 1: Upload Documents
+
+Navigate to the **Upload** page. Enter the company name and details, then drag-and-drop or select PDF documents (financial statements, GST returns, bank statements, ITRs).
+
+The system will:
+1. Extract text and tables from all uploaded PDFs
+2. Classify each document type automatically
+3. Extract structured financial data using AI
+4. Store everything in the database
+
+### Step 2: View Risk Dashboard
+
+After processing, go to the **Risk Dashboard** to see:
+- Overall risk score with credit grade
+- Five Cs radar chart breakdown
+- Financial trends (revenue, EBITDA, profit)
+- Litigation alerts and news sentiment
+
+The dashboard loads data from the database immediately and runs AI research in the background.
+
+### Step 3: Review AI Insights
+
+The **AI Insights** page shows:
+- Key financial risks and strengths identified by AI
+- Sector-level risks and opportunities
+- Executive summary of external research
+- Regulatory and compliance observations
+
+### Step 4: Add Due Diligence Notes
+
+Credit officers can add qualitative observations on the **Due Diligence** page to supplement the AI-generated analysis.
+
+### Step 5: Generate CAM Report
+
+Click **Generate CAM** on the **CAM Report** page to create a comprehensive Credit Appraisal Memo. The report compiles all analysis, research, risk scores, and officer notes into a professional document available for download in Word and PDF formats.
+
+---
+
+## LLM Provider Strategy
+
+The platform uses a **dual-provider fallback architecture** for LLM calls:
+
+1. **Primary: OpenRouter** — Routes to best-in-class models (Gemini Flash for ingestion, Grok for research, Claude Sonnet for memo generation)
+2. **Fallback: Google Gemini** — If OpenRouter fails (credits exhausted, rate limits), automatically falls back to `gemini-2.0-flash` via the native Google Gemini API (1500 requests/day on free tier)
+
+Each LLM call includes:
+- Automatic provider failover (OpenRouter → Gemini)
+- Retry with exponential backoff on rate limit (429) errors
+- Graceful degradation — pages load with database data even if all LLM providers are unavailable
 
 ---
 

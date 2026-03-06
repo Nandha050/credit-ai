@@ -11,14 +11,14 @@ from app.config import get_settings
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
-# ── Primary: OpenRouter (AsyncOpenAI) ──
+# ── Primary: OpenRouter ──
 try:
     from openai import AsyncOpenAI
     OPENROUTER_AVAILABLE = bool(settings.OPENROUTER_API_KEY)
 except ImportError:
     OPENROUTER_AVAILABLE = False
 
-# ── Fallback: Google Gemini SDK ──
+# ── Fallback: Google Gemini ──
 try:
     import google.generativeai as genai
     if settings.GEMINI_API_KEY:
@@ -28,6 +28,7 @@ try:
         GEMINI_AVAILABLE = False
 except ImportError:
     GEMINI_AVAILABLE = False
+
 
 class LLMSummarizer:
     """Generate concise summaries and insights using OpenRouter (primary) + Gemini (fallback)."""
@@ -63,21 +64,28 @@ class LLMSummarizer:
             except Exception as e:
                 logger.warning(f"OpenRouter summarization failed ({e}), trying Gemini fallback...")
 
-        # ── Fallback: Gemini ──
+        # ── Fallback: Gemini with retry ──
         if self._gemini:
-            try:
-                full_prompt = system + "\n\n" + user
-                response = await asyncio.to_thread(
-                    self._gemini.generate_content,
-                    full_prompt,
-                    generation_config=genai.types.GenerationConfig(
-                        temperature=0.2,
-                        max_output_tokens=max_tokens,
-                    ),
-                )
-                return response.text.strip()
-            except Exception as e:
-                logger.error(f"Gemini fallback summarization also failed: {e}")
+            full_prompt = system + "\n\n" + user
+            for attempt in range(3):
+                try:
+                    response = await asyncio.to_thread(
+                        self._gemini.generate_content,
+                        full_prompt,
+                        generation_config=genai.types.GenerationConfig(
+                            temperature=0.2,
+                            max_output_tokens=max_tokens,
+                        ),
+                    )
+                    return response.text.strip()
+                except Exception as e:
+                    if "429" in str(e) and attempt < 2:
+                        wait = (attempt + 1) * 3
+                        logger.warning(f"Gemini 429 rate limit, retrying in {wait}s (attempt {attempt + 1}/3)")
+                        await asyncio.sleep(wait)
+                        continue
+                    logger.error(f"Gemini fallback summarization failed: {e}")
+                    break
 
         raise RuntimeError("No LLM available for summarization")
 

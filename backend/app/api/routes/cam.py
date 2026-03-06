@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
@@ -48,73 +47,27 @@ async def generate_cam(payload: CAMReportRequest):
         "promoter_names": company.get("promoter_names", []),
     }
 
-    # Load ALL financial records and merge them into one consolidated view
-    fin_cursor = db.financial_records.find({"company_id": company_id})
-    fin_list = await fin_cursor.to_list(length=100)
+    # Load latest financials
+    fin = await db.financial_records.find_one(
+        {"company_id": company_id},
+        sort=[("fiscal_year", -1)],
+    )
 
-    if fin_list:
-        # Merge all records — prefer non-zero / non-None values
-        # Check both top-level fields and raw_data subdicts
-        merged: dict[str, Any] = {}
-        financial_keys = [
-            "fiscal_year", "revenue", "ebitda", "net_profit",
-            "total_assets", "total_liabilities", "equity",
-            "current_ratio", "debt_equity_ratio", "interest_coverage",
-            "net_profit_margin", "return_on_equity", "return_on_assets",
-            "current_assets", "current_liabilities", "long_term_debt",
-            "inventory", "receivables", "payables",
-            "operating_cash_flow", "depreciation", "interest_expense",
-            "cost_of_goods", "share_capital", "reserves_surplus",
-        ]
-        for key in financial_keys:
-            for fin in fin_list:
-                # Check top-level first
-                val = fin.get(key)
-                if val is not None and _safe_float(val) != 0:
-                    merged[key] = val
-                    break
-                # Fallback: check raw_data
-                raw = fin.get("raw_data", {})
-                if raw:
-                    val = raw.get(key)
-                    if val is not None and _safe_float(val) != 0:
-                        merged[key] = val
-                        break
-
-        # Compute equity from share_capital + reserves if not directly available
-        if not merged.get("equity"):
-            sc = _safe_float(merged.get("share_capital"))
-            rs = _safe_float(merged.get("reserves_surplus"))
-            if sc or rs:
-                merged["equity"] = sc + rs
-
-        # Recompute ratios from merged data
-        revenue = _safe_float(merged.get("revenue"))
-        net_profit = _safe_float(merged.get("net_profit"))
-        total_assets = _safe_float(merged.get("total_assets"))
-        equity = _safe_float(merged.get("equity"))
-        total_liabilities = _safe_float(merged.get("total_liabilities"))
-        current_assets = _safe_float(merged.get("current_assets"))
-        current_liabilities = _safe_float(merged.get("current_liabilities"))
-        ebitda = _safe_float(merged.get("ebitda"))
-        interest_expense = _safe_float(merged.get("interest_expense"))
-        long_term_debt = _safe_float(merged.get("long_term_debt"))
-
+    if fin:
         financials_data = {
-            "fiscal_year": merged.get("fiscal_year", "N/A"),
-            "revenue": revenue,
-            "ebitda": ebitda,
-            "net_profit": net_profit,
-            "total_assets": total_assets,
-            "total_liabilities": total_liabilities,
-            "equity": equity,
-            "current_ratio": (current_assets / current_liabilities) if current_liabilities else _safe_float(merged.get("current_ratio")),
-            "debt_equity_ratio": (long_term_debt / equity) if equity else _safe_float(merged.get("debt_equity_ratio")),
-            "interest_coverage": (ebitda / interest_expense) if interest_expense else _safe_float(merged.get("interest_coverage")),
-            "net_profit_margin": (net_profit / revenue * 100) if revenue else _safe_float(merged.get("net_profit_margin")),
-            "return_on_equity": (net_profit / equity * 100) if equity else _safe_float(merged.get("return_on_equity")),
-            "return_on_assets": (net_profit / total_assets * 100) if total_assets else _safe_float(merged.get("return_on_assets")),
-            "operating_cash_flow": _safe_float(merged.get("operating_cash_flow")),
+            "fiscal_year": fin.get("fiscal_year"),
+            "revenue": _safe_float(fin.get("revenue")),
+            "ebitda": _safe_float(fin.get("ebitda")),
+            "net_profit": _safe_float(fin.get("net_profit")),
+            "total_assets": _safe_float(fin.get("total_assets")),
+            "total_liabilities": _safe_float(fin.get("total_liabilities")),
+            "equity": _safe_float(fin.get("equity")),
+            "current_ratio": _safe_float(fin.get("current_ratio")),
+            "debt_equity_ratio": _safe_float(fin.get("debt_equity_ratio")),
+            "interest_coverage": _safe_float(fin.get("interest_coverage")),
+            "net_profit_margin": _safe_float(fin.get("net_profit_margin")),
+            "return_on_equity": _safe_float(fin.get("return_on_equity")),
+            "return_on_assets": _safe_float(fin.get("return_on_assets")),
         }
     else:
         financials_data = {
@@ -165,86 +118,29 @@ async def generate_cam(payload: CAMReportRequest):
         {"company_id": company_id},
         sort=[("analyzed_at", -1)],
     )
-    gst_analysis = {}
-    if gst_row:
-        raw_gst = gst_row.get("raw_data", {})
-        gst_analysis = {
-            "itc_mismatch_pct": raw_gst.get("itc_mismatch_pct"),
-            "revenue_consistent": gst_row.get("revenue_consistent", True),
-            "circular_trading_risk": gst_row.get("circular_trading_risk", False),
-            "risk_summary": raw_gst.get("detailed_findings", "GST data loaded from DB."),
-            "risk_flags": gst_row.get("risk_flags", []),
-            "compliance_score": raw_gst.get("compliance_score"),
-            "gstr_2a_vs_3b_analysis": raw_gst.get("gstr_2a_vs_3b_analysis"),
-        }
+    gst_analysis = {
+        "itc_mismatch_pct": _safe_float(gst_row.get("itc_mismatch_pct")) if gst_row else 0,
+        "revenue_consistent": gst_row.get("revenue_consistent", True) if gst_row else True,
+        "circular_trading_risk": gst_row.get("circular_trading_risk", False) if gst_row else False,
+        "risk_summary": "GST data loaded from DB." if gst_row else "No GST analysis available.",
+    }
 
     # Load banking analysis
     bank_row = await db.banking_analysis.find_one(
         {"company_id": company_id},
         sort=[("analyzed_at", -1)],
     )
-    banking_analysis = {}
-    if bank_row:
-        raw_bank = bank_row.get("raw_data", {})
-        banking_analysis = {
-            "banking_health_score": _safe_float(bank_row.get("banking_health_score")),
-            "average_bank_balance": _safe_float(bank_row.get("average_bank_balance")),
-            "cheque_return_ratio": _safe_float(bank_row.get("cheque_return_ratio")),
-            "circular_transactions_detected": bank_row.get("circular_transactions_detected", False),
-            "risk_flags": bank_row.get("risk_flags", []),
-            "detailed_findings": raw_bank.get("detailed_findings", ""),
-            "cash_flow_volatility": raw_bank.get("cash_flow_volatility", "N/A"),
-            "debt_servicing_capacity": raw_bank.get("debt_servicing_capacity", "N/A"),
-        }
+    banking_analysis = {
+        "banking_health_score": _safe_float(bank_row.get("banking_health_score")) if bank_row else 0,
+        "average_bank_balance": _safe_float(bank_row.get("average_bank_balance")) if bank_row else 0,
+        "cheque_return_ratio": _safe_float(bank_row.get("cheque_return_ratio")) if bank_row else 0,
+        "circular_transactions_detected": bank_row.get("circular_transactions_detected", False) if bank_row else False,
+    }
 
-    # Load news articles
-    news_cursor = db.news_articles.find({"company_id": company_id}).sort("published_at", -1)
-    news_docs = await news_cursor.to_list(length=50)
-    news_list = [
-        {"title": n.get("title"), "sentiment": n.get("sentiment", "neutral"),
-         "source": n.get("source"), "summary": n.get("summary", "")}
-        for n in news_docs
-    ]
-
-    # Load litigation cases
-    lit_cursor = db.litigation_cases.find({"company_id": company_id})
-    lit_docs = await lit_cursor.to_list(length=50)
-    litigation_list = [
-        {"case_type": c.get("case_type", "N/A"), "risk_impact": c.get("risk_impact", "N/A"),
-         "summary": c.get("summary", ""), "status": c.get("status", "N/A")}
-        for c in lit_docs
-    ]
-
-    # Load sector/research data
-    research_row = await db.research_results.find_one(
-        {"company_id": company_id}, sort=[("completed_at", -1)]
-    )
-    if research_row and research_row.get("sector_analysis"):
-        sa = research_row["sector_analysis"]
-        sector_risk = {
-            "sector": sa.get("sector", company_data.get("sector", "N/A")),
-            "base_risk": sa.get("base_risk", "N/A"),
-            "adjusted_risk": sa.get("adjusted_risk", 0.45),
-            "growth_outlook": sa.get("growth_outlook", "N/A"),
-            "is_cyclical": sa.get("is_cyclical", False),
-            "risk_label": sa.get("risk_label", "medium"),
-        }
-    else:
-        sector_risk = {
-            "sector": company_data.get("sector", "N/A"),
-            "adjusted_risk": 0.45,
-            "risk_label": "medium",
-        }
-
-    # Load regulatory data from research results
-    if research_row:
-        mca_data = research_row.get("regulatory_analysis", {}).get("mca", {"results": [], "risk_flags": []})
-        ecourts_data = research_row.get("regulatory_analysis", {}).get("ecourts", {"cases": [], "total_found": 0})
-        cibil_data = research_row.get("regulatory_analysis", {}).get("cibil", {"indicators": [], "ratings_found": [], "negative_indicators": 0})
-    else:
-        mca_data = {"results": [], "risk_flags": []}
-        ecourts_data = {"cases": [], "total_found": 0}
-        cibil_data = {"indicators": [], "ratings_found": [], "negative_indicators": 0}
+    # Placeholder regulatory data
+    mca_data = {"results": [], "risk_flags": []}
+    ecourts_data = {"cases": [], "total_found": 0}
+    cibil_data = {"indicators": [], "ratings_found": [], "negative_indicators": 0}
 
     # Load due-diligence notes
     dd_cursor = db.due_diligence_notes.find({"company_id": company_id})
@@ -276,9 +172,9 @@ async def generate_cam(payload: CAMReportRequest):
         "company": company_data,
         "financials": [financials_data],
         "risk_score": risk_data,
-        "litigation": litigation_list,
-        "news": news_list,
-        "sector_risk": sector_risk,
+        "litigation": [],
+        "news": [],
+        "sector_risk": {"sector": company_data.get("sector", "N/A"), "adjusted_risk": 0.45, "risk_label": "medium"},
         "executive_summary": executive_summary,
         "due_diligence_notes": dd_notes,
         "gst_analysis": gst_analysis,

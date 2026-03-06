@@ -64,7 +64,7 @@ class DocumentOut(BaseModel):
 class FinancialRecordOut(BaseModel):
     id: str
     company_id: str
-    fiscal_year: Optional[str] = "N/A"
+    fiscal_year: str
     revenue: Optional[float] = None
     ebitda: Optional[float] = None
     net_profit: Optional[float] = None
