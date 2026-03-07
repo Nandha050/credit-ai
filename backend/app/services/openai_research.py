@@ -47,27 +47,24 @@ def _strip_json_fences(text: str) -> str:
 
 
 NEWS_RESEARCH_PROMPT = """You are an expert credit research analyst at a major Indian bank.
-Conduct thorough research on the company: "{company_name}" (Sector: {sector}).
+Conduct research on the company: "{company_name}" (Sector: {sector}).
 {promoter_context}
 
-Generate a realistic and comprehensive research report covering:
+CRITICAL RULES — DO NOT HALLUCINATE:
+- Only report information you are CONFIDENT is factually accurate about this specific company.
+- If you are unsure about a fact, DO NOT include it. It is better to return fewer items than fabricated ones.
+- For URLs, use the company's official website, BSE/NSE filings, or well-known Indian news portals (Economic Times, Moneycontrol, LiveMint, Business Standard). Only provide URLs you believe are real.
+- For dates, only use dates for events you are confident actually happened.
+- If you have LIMITED knowledge about this specific company, set "research_confidence" to "low" and provide only sector-level insights instead of making up company-specific news.
+- NEVER fabricate case numbers, court rulings, or regulatory penalties.
 
-1. **Recent News** (last 12 months): Key developments, expansions, partnerships, acquisitions
-2. **Fraud Allegations**: Any fraud cases, money laundering, shell company links
-3. **Regulatory Penalties**: RBI penalties, SEBI actions, GST evasion notices, MCA non-compliance
-4. **Lawsuits & Litigation**: Active court cases in NCLT, High Courts, Supreme Court, Consumer forums
-5. **Insolvency Proceedings**: Any NCLT/IBC proceedings, corporate restructuring
-6. **Credit Rating Changes**: Recent rating upgrades/downgrades by CRISIL/ICRA/CARE/India Ratings
-7. **Management Issues**: Key management changes, promoter pledging, related party transactions
-8. **Environmental/Social Issues**: NGT orders, labour disputes, ESG concerns
+Research areas (include ONLY what you can verify):
 
-For each finding, provide:
-- Title/headline
-- Source (newspaper/regulatory body name)
-- Date (approximate, within last 12 months)
-- Brief summary (2-3 sentences)
-- Sentiment: positive / negative / neutral
-- Risk impact: low / medium / high / critical
+1. **Recent News**: Key developments, expansions, partnerships, acquisitions
+2. **Regulatory/Compliance**: Known regulatory actions, penalties, SEBI/RBI orders
+3. **Lawsuits & Litigation**: Known court cases (NCLT, High Courts, Supreme Court)
+4. **Credit Ratings**: Known rating by CRISIL/ICRA/CARE/India Ratings
+5. **Key Risks**: Based on factual information
 
 Return a JSON object:
 {{
@@ -75,36 +72,34 @@ Return a JSON object:
     {{
       "title": "string",
       "source": "string (e.g., Economic Times, BSE Filing, RBI Circular)",
-      "url": "string (plausible URL)",
+      "url": "string (real URL if known, otherwise null)",
       "snippet": "string (2-3 sentence summary)",
-      "published_at": "string (ISO date)",
+      "published_at": "string (ISO date, only if confident)",
       "sentiment": "positive / negative / neutral",
       "sentiment_score": "float -1.0 to 1.0",
       "relevance_score": "float 0.0 to 1.0",
-      "category": "news / fraud / regulatory / lawsuit / insolvency / rating / management / esg"
+      "category": "news / regulatory / lawsuit / rating / management"
     }}
   ],
   "litigation_cases": [
     {{
       "case_number": "string or null",
-      "court": "string (NCLT / High Court / Supreme Court / Consumer Forum / SAT)",
-      "case_type": "civil / criminal / tax / fraud / insolvency / labour / environmental",
+      "court": "string (NCLT / High Court / Supreme Court / Consumer Forum)",
+      "case_type": "civil / criminal / tax / fraud / insolvency / labour",
       "parties": "string",
       "summary": "string",
       "risk_impact": "low / medium / high / critical",
       "status": "active / disposed / pending / unknown",
-      "source_url": "string"
+      "source_url": "string or null"
     }}
   ],
   "overall_sentiment": "positive / negative / neutral / mixed",
-  "key_risks": ["list of top risk factors"],
-  "key_positives": ["list of positive factors"],
+  "key_risks": ["list of verified risk factors"],
+  "key_positives": ["list of verified positive factors"],
   "research_confidence": "high / medium / low"
 }}
 
-IMPORTANT: Base your research on real-world knowledge about this company and its sector.
-If you have limited knowledge about this specific company, clearly indicate lower confidence
-and provide sector-level insights instead. Generate at least 5-8 news items and 2-4 litigation items.
+If you have minimal knowledge about this company, return empty arrays for news_articles and litigation_cases with research_confidence: "low".
 
 Return ONLY valid JSON."""
 
@@ -216,7 +211,7 @@ class OpenAIResearchEngine:
         if self._client:
             try:
                 response = await self._client.chat.completions.create(
-                    model=settings.MODEL_RESEARCH,
+                    model=settings.MODEL_INGESTION,
                     messages=[
                         {"role": "system", "content": system},
                         {"role": "user", "content": prompt},

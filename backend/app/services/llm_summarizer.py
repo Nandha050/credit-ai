@@ -52,7 +52,7 @@ class LLMSummarizer:
         if self._client:
             try:
                 response = await self._client.chat.completions.create(
-                    model=settings.MODEL_MEMO,
+                    model=settings.MODEL_INGESTION,
                     messages=[
                         {"role": "system", "content": system},
                         {"role": "user", "content": user},

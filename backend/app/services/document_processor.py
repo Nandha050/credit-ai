@@ -332,11 +332,10 @@ class DocumentProcessor:
         text: str,
         tables: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Use OpenRouter (primary) or Gemini (fallback) to extract financial data."""
-        if not self._llm and not self._gemini:
-            logger.warning("No LLM available — falling back to regex extraction")
-            return await self._regex_fallback(text)
+        """Use OpenRouter (primary) or Gemini (fallback) to extract financial data.
 
+        Merges LLM output with regex fallback to maximize data capture.
+        """
         full_text = text[:80000]
         if tables:
             table_text = "\n\n--- TABLES ---\n" + "\n\n".join(t[:5000] for t in tables[:20])
@@ -344,6 +343,8 @@ class DocumentProcessor:
 
         prompt = FINANCIAL_EXTRACTION_PROMPT.replace("{document_text}", full_text)
         system_msg = "You are a financial data extraction expert specializing in Indian corporate documents. Always return valid JSON."
+
+        llm_data: dict[str, Any] = {}
 
         # ── Primary: OpenRouter ──
         if self._llm:
@@ -355,28 +356,53 @@ class DocumentProcessor:
                         {"role": "user", "content": prompt},
                     ],
                     temperature=0.1,
-                    max_tokens=2000,
+                    max_tokens=3000,
                 )
-                content = _strip_json_fences(response.choices[0].message.content)
-                data = json.loads(content)
-                logger.info(f"OpenRouter extracted {len([k for k, v in data.items() if v is not None])} fields")
-                return data
+                raw_content = response.choices[0].message.content or ""
+                content = _strip_json_fences(raw_content)
+                llm_data = json.loads(content)
+                if not isinstance(llm_data, dict):
+                    logger.warning("LLM returned non-dict type: %s", type(llm_data))
+                    llm_data = {}
+                non_null = len([k for k, v in llm_data.items() if v is not None])
+                logger.info("OpenRouter extracted %d non-null fields", non_null)
+            except json.JSONDecodeError as e:
+                logger.warning("OpenRouter returned invalid JSON: %s — content: %.200s", e, raw_content)
             except Exception as e:
-                logger.warning(f"OpenRouter extraction failed ({e}), trying Gemini fallback...")
+                logger.warning("OpenRouter extraction failed: %s", e)
 
-        # ── Fallback: Gemini ──
-        if self._gemini:
+        # ── Fallback: Gemini (only if OpenRouter returned nothing) ──
+        if not llm_data and self._gemini:
             try:
                 full_prompt = system_msg + "\n\n" + prompt
-                content = await _gemini_generate(self._gemini, full_prompt, max_tokens=2000)
-                content = _strip_json_fences(content)
-                data = json.loads(content)
-                logger.info(f"Gemini fallback extracted {len([k for k, v in data.items() if v is not None])} fields")
-                return data
+                raw_content = await _gemini_generate(self._gemini, full_prompt, max_tokens=3000)
+                content = _strip_json_fences(raw_content)
+                llm_data = json.loads(content)
+                if not isinstance(llm_data, dict):
+                    llm_data = {}
+                non_null = len([k for k, v in llm_data.items() if v is not None])
+                logger.info("Gemini fallback extracted %d non-null fields", non_null)
+            except json.JSONDecodeError as e:
+                logger.warning("Gemini returned invalid JSON: %s — content: %.200s", e, raw_content)
             except Exception as e:
-                logger.error(f"Gemini fallback extraction also failed: {e}")
+                logger.error("Gemini fallback extraction failed: %s", e)
 
-        return await self._regex_fallback(text)
+        # ── Always run regex as supplement ──
+        regex_data = await self._regex_fallback(text)
+
+        # Merge: LLM is primary, regex fills gaps
+        merged = {**regex_data}  # start with regex
+        for k, v in llm_data.items():
+            if v is not None:
+                merged[k] = v  # LLM overrides regex for non-null values
+
+        non_null_final = len([k for k, v in merged.items() if v is not None])
+        logger.info("Final merged extraction: %d non-null fields (LLM + regex)", non_null_final)
+
+        if not merged or non_null_final == 0:
+            logger.warning("Extraction produced no data from document text (%d chars)", len(text))
+
+        return merged
 
     # ── GST Analysis ─────────────────────────────────────────────────
 
@@ -542,11 +568,20 @@ class DocumentProcessor:
         # Step 3: Extract financials with LLM
         financials = await self.extract_financials_with_llm(text, tables)
 
+        # Ensure financials is a dict (handle LLM returning None/list)
+        if not isinstance(financials, dict):
+            logger.warning("LLM returned non-dict financials: %s, falling back to regex", type(financials))
+            financials = await self._regex_fallback(text)
+
         # Step 4: Specialized analyses
         gst_analysis = None
         banking_analysis = None
 
-        if doc_type in ("gst_return", "gstr_2a", "gstr_3b", "gstr_1"):
+        # Run GST analysis for GST docs OR if GST data found in financials
+        gst_fields = ("gstr3b_taxable_value", "gstr3b_itc_claimed", "gstr2a_itc_available",
+                      "gstr1_outward_taxable", "gstin_detected")
+        has_gst_data = any(financials.get(k) for k in gst_fields)
+        if doc_type in ("gst_return", "gstr_2a", "gstr_3b", "gstr_1") or has_gst_data:
             gst_analysis = await self.analyze_gst_with_llm(text, financials)
 
         if doc_type in ("bank_statement", "bank_passbook"):

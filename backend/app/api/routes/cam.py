@@ -47,27 +47,33 @@ async def generate_cam(payload: CAMReportRequest):
         "promoter_names": company.get("promoter_names", []),
     }
 
-    # Load latest financials
-    fin = await db.financial_records.find_one(
-        {"company_id": company_id},
-        sort=[("fiscal_year", -1)],
-    )
+    # Load ALL financial records and aggregate best values across records
+    fin_cursor = db.financial_records.find({"company_id": company_id}).sort("fiscal_year", -1)
+    fin_records = await fin_cursor.to_list(length=100)
 
-    if fin:
+    if fin_records:
+        # Aggregate: take the best non-null/non-zero value for each field
+        def _best(field: str) -> float:
+            for rec in fin_records:
+                v = _safe_float(rec.get(field))
+                if v != 0.0:
+                    return v
+            return 0.0
+
         financials_data = {
-            "fiscal_year": fin.get("fiscal_year"),
-            "revenue": _safe_float(fin.get("revenue")),
-            "ebitda": _safe_float(fin.get("ebitda")),
-            "net_profit": _safe_float(fin.get("net_profit")),
-            "total_assets": _safe_float(fin.get("total_assets")),
-            "total_liabilities": _safe_float(fin.get("total_liabilities")),
-            "equity": _safe_float(fin.get("equity")),
-            "current_ratio": _safe_float(fin.get("current_ratio")),
-            "debt_equity_ratio": _safe_float(fin.get("debt_equity_ratio")),
-            "interest_coverage": _safe_float(fin.get("interest_coverage")),
-            "net_profit_margin": _safe_float(fin.get("net_profit_margin")),
-            "return_on_equity": _safe_float(fin.get("return_on_equity")),
-            "return_on_assets": _safe_float(fin.get("return_on_assets")),
+            "fiscal_year": fin_records[0].get("fiscal_year", "N/A"),
+            "revenue": _best("revenue"),
+            "ebitda": _best("ebitda"),
+            "net_profit": _best("net_profit"),
+            "total_assets": _best("total_assets"),
+            "total_liabilities": _best("total_liabilities"),
+            "equity": _best("equity"),
+            "current_ratio": _best("current_ratio"),
+            "debt_equity_ratio": _best("debt_equity_ratio"),
+            "interest_coverage": _best("interest_coverage"),
+            "net_profit_margin": _best("net_profit_margin"),
+            "return_on_equity": _best("return_on_equity"),
+            "return_on_assets": _best("return_on_assets"),
         }
     else:
         financials_data = {
@@ -150,6 +156,33 @@ async def generate_cam(payload: CAMReportRequest):
         for n in dd_docs
     ]
 
+    # Load litigation from MongoDB
+    lit_cursor = db.litigation_cases.find({"company_id": company_id})
+    lit_docs = await lit_cursor.to_list(length=200)
+    litigation_list = [
+        {
+            "case_type": c.get("case_type", "civil"),
+            "summary": c.get("summary", ""),
+            "risk_impact": c.get("risk_impact", "medium"),
+            "status": c.get("status", "unknown"),
+            "court": c.get("court", ""),
+        }
+        for c in lit_docs
+    ]
+
+    # Load news from MongoDB
+    news_cursor = db.news_articles.find({"company_id": company_id}).sort("created_at", -1)
+    news_docs = await news_cursor.to_list(length=50)
+    news_list = [
+        {
+            "title": n.get("title", ""),
+            "source": n.get("source", ""),
+            "sentiment": n.get("sentiment", "neutral"),
+            "snippet": n.get("snippet", ""),
+        }
+        for n in news_docs
+    ]
+
     # Generate executive summary via LLM
     summarizer = LLMSummarizer()
     try:
@@ -172,8 +205,8 @@ async def generate_cam(payload: CAMReportRequest):
         "company": company_data,
         "financials": [financials_data],
         "risk_score": risk_data,
-        "litigation": [],
-        "news": [],
+        "litigation": litigation_list,
+        "news": news_list,
         "sector_risk": {"sector": company_data.get("sector", "N/A"), "adjusted_risk": 0.45, "risk_label": "medium"},
         "executive_summary": executive_summary,
         "due_diligence_notes": dd_notes,

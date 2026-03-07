@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,8 +19,98 @@ from app.models.orm import (
 from app.models.schemas import DocumentUploadResponse, DocumentOut, _mongo_to_out
 from app.services.document_processor import DocumentProcessor
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 settings = get_settings()
+
+
+def _compute_derived_fields(cleaned: dict) -> dict:
+    """Compute derived financial fields from available data."""
+    # Equity from components
+    if not cleaned.get("equity"):
+        sc = cleaned.get("share_capital")
+        rs = cleaned.get("reserves_surplus")
+        if sc and rs:
+            cleaned["equity"] = sc + rs
+
+    # Total liabilities from components
+    if not cleaned.get("total_liabilities"):
+        cl = cleaned.get("current_liabilities") or 0
+        ltd = cleaned.get("long_term_debt") or 0
+        if cl or ltd:
+            cleaned["total_liabilities"] = cl + ltd
+
+    # Total assets from equity + liabilities (accounting identity)
+    if not cleaned.get("total_assets"):
+        eq = cleaned.get("equity") or 0
+        tl = cleaned.get("total_liabilities") or 0
+        if eq and tl:
+            cleaned["total_assets"] = eq + tl
+
+    # EBITDA from EBIT + depreciation
+    if not cleaned.get("ebitda"):
+        ebit = cleaned.get("ebit")
+        dep = cleaned.get("depreciation")
+        if ebit and dep:
+            cleaned["ebitda"] = ebit + dep
+
+    # EBIT from EBITDA - depreciation
+    if not cleaned.get("ebit"):
+        ebitda = cleaned.get("ebitda")
+        dep = cleaned.get("depreciation")
+        if ebitda and dep:
+            cleaned["ebit"] = ebitda - dep
+
+    # Gross profit
+    if not cleaned.get("gross_profit"):
+        rev = cleaned.get("revenue")
+        cogs = cleaned.get("cost_of_goods")
+        if rev and cogs:
+            cleaned["gross_profit"] = rev - cogs
+
+    # Net profit margin
+    if not cleaned.get("net_profit_margin"):
+        np = cleaned.get("net_profit")
+        rev = cleaned.get("revenue")
+        if np and rev and rev > 0:
+            cleaned["net_profit_margin"] = round(np / rev, 4)
+
+    # Interest coverage
+    if not cleaned.get("interest_coverage"):
+        ebit = cleaned.get("ebit") or cleaned.get("ebitda")
+        ie = cleaned.get("interest_expense")
+        if ebit and ie and ie > 0:
+            cleaned["interest_coverage"] = round(ebit / ie, 2)
+
+    # Debt equity ratio
+    if not cleaned.get("debt_equity_ratio"):
+        debt = cleaned.get("long_term_debt") or cleaned.get("total_liabilities")
+        eq = cleaned.get("equity")
+        if debt and eq and eq > 0:
+            cleaned["debt_equity_ratio"] = round(debt / eq, 2)
+
+    # Current ratio
+    if not cleaned.get("current_ratio"):
+        ca = cleaned.get("current_assets")
+        cl = cleaned.get("current_liabilities")
+        if ca and cl and cl > 0:
+            cleaned["current_ratio"] = round(ca / cl, 2)
+
+    # ROE
+    if not cleaned.get("return_on_equity"):
+        np = cleaned.get("net_profit")
+        eq = cleaned.get("equity")
+        if np and eq and eq > 0:
+            cleaned["return_on_equity"] = round(np / eq, 4)
+
+    # ROA
+    if not cleaned.get("return_on_assets"):
+        np = cleaned.get("net_profit")
+        ta = cleaned.get("total_assets")
+        if np and ta and ta > 0:
+            cleaned["return_on_assets"] = round(np / ta, 4)
+
+    return cleaned
 
 
 async def _process_document(file_path: str, doc_id: str, company_id: str):
@@ -33,6 +124,7 @@ async def _process_document(file_path: str, doc_id: str, company_id: str):
             {"_id": doc_id},
             {"$set": {"status": ProcessingStatusEnum.processing.value}},
         )
+        logger.info("[Doc %s] Starting processing: %s", doc_id[:8], file_path)
 
         # Full pipeline: Docling + LLM
         result = await processor.full_process(file_path)
@@ -43,11 +135,24 @@ async def _process_document(file_path: str, doc_id: str, company_id: str):
         gst_analysis = result.get("gst_analysis")
         banking_analysis = result.get("banking_analysis")
 
-        # Compute ratios if not already from LLM
+        logger.info(
+            "[Doc %s] Extraction complete — doc_type=%s, text=%d chars, financials=%d fields",
+            doc_id[:8], doc_type, len(text or ""),
+            len([k for k, v in cleaned.items() if v is not None]) if cleaned else 0,
+        )
+
+        # Compute derived fields (equity, ratios, etc.)
+        if cleaned:
+            cleaned = _compute_derived_fields(cleaned)
+
+        # Also compute ratios via FinancialExtractor if not already present
         if cleaned and not cleaned.get("current_ratio"):
-            from app.services.financial_extractor import FinancialExtractor
-            ratios = FinancialExtractor.compute_ratios(cleaned)
-            cleaned.update(ratios)
+            try:
+                from app.services.financial_extractor import FinancialExtractor
+                ratios = FinancialExtractor.compute_ratios(cleaned)
+                cleaned.update(ratios)
+            except Exception as e:
+                logger.warning("[Doc %s] Ratio computation failed: %s", doc_id[:8], e)
 
         # Map string doc_type to enum value safely
         try:
@@ -70,9 +175,11 @@ async def _process_document(file_path: str, doc_id: str, company_id: str):
                 "processed_at": datetime.now(timezone.utc),
             }},
         )
+        logger.info("[Doc %s] Document record updated with parsed_data", doc_id[:8])
 
         # ── Create FinancialRecord from extracted data ──
-        if cleaned and any(cleaned.get(k) for k in ("revenue", "total_assets", "net_profit", "ebitda")):
+        key_fields = ("revenue", "total_assets", "net_profit", "ebitda", "gross_profit")
+        if cleaned and any(cleaned.get(k) for k in key_fields):
             fin_doc = make_financial_record(
                 company_id=company_id,
                 document_id=doc_id,
@@ -105,8 +212,17 @@ async def _process_document(file_path: str, doc_id: str, company_id: str):
                 raw_data=cleaned,
             )
             await db.financial_records.insert_one(fin_doc)
+            logger.info(
+                "[Doc %s] FinancialRecord created — revenue=%s, net_profit=%s, equity=%s",
+                doc_id[:8], cleaned.get("revenue"), cleaned.get("net_profit"), cleaned.get("equity"),
+            )
+        else:
+            logger.warning(
+                "[Doc %s] No key financial fields found — skipping FinancialRecord creation",
+                doc_id[:8],
+            )
 
-        # ── Store GST analysis ──
+        # ── Store GST analysis (only if meaningful data) ──
         if gst_analysis and isinstance(gst_analysis, dict):
             gst_doc = make_gst_analysis(
                 company_id=company_id,
@@ -117,6 +233,7 @@ async def _process_document(file_path: str, doc_id: str, company_id: str):
                 raw_data=gst_analysis,
             )
             await db.gst_analysis.insert_one(gst_doc)
+            logger.info("[Doc %s] GST analysis record created", doc_id[:8])
 
         # ── Store banking analysis ──
         if banking_analysis and isinstance(banking_analysis, dict):
@@ -131,8 +248,13 @@ async def _process_document(file_path: str, doc_id: str, company_id: str):
                 raw_data=banking_analysis,
             )
             await db.banking_analysis.insert_one(bank_doc)
+            logger.info("[Doc %s] Banking analysis record created", doc_id[:8])
+
+        logger.info("[Doc %s] Processing complete", doc_id[:8])
 
     except Exception as e:
+        import traceback
+        logger.error("[Doc %s] Processing FAILED: %s\n%s", doc_id[:8], e, traceback.format_exc())
         await db.documents.update_one(
             {"_id": doc_id},
             {"$set": {
