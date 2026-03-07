@@ -13,11 +13,14 @@ services:
 
   # ── Backend API ─────────────────────────────────────────
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
     env_file: .env
     environment:
       MONGO_URL: mongodb://db:27017/credit_ai
       MONGO_DB_NAME: credit_ai
+      DOCKER_BUILDKIT: 1
     ports:
       - "8000:8000"
     volumes:

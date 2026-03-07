@@ -98,7 +98,7 @@ export default function UploadPage() {
       setResults(uploadRes.data);
 
       // Step 3: Wait for document processing to complete (poll every 2s, max 90s)
-      setStatus('Extracting financial data from documents (Docling + LLM)...');
+      setStatus('Extracting financial data from documents ( Tesseract OCR + LLM)...');
       let extractedFinancials = {};
       for (let i = 0; i < 45; i++) {
         await new Promise((r) => setTimeout(r, 2000));

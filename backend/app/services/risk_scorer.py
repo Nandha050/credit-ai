@@ -44,15 +44,16 @@ class RiskScorer:
         # Deduct for litigation
         for case in litigation:
             impact = case.get("risk_impact", "low")
+            source = case.get("detected_from", case.get("data_source", "secondary research"))
             deduction = {"critical": 20, "high": 12, "medium": 6, "low": 2}.get(impact, 2)
             score -= deduction
             if impact in ("critical", "high"):
-                reasons.append(f"Litigation ({impact}): {case.get('summary', 'N/A')[:80]}")
+                reasons.append(f"Litigation ({impact}, found in {source}): {case.get('summary', 'N/A')[:80]}")
 
         # News sentiment
         if news_sentiment == "negative":
             score -= 10
-            reasons.append("Negative news sentiment detected in media coverage.")
+            reasons.append("Negative news sentiment detected in media coverage (web research).")
         elif news_sentiment == "positive":
             score += 5
 
@@ -524,7 +525,9 @@ class RiskScorer:
             explanation = (
                 f"REJECTED (Score: {score:.1f}/100, Grade: {grade}). "
                 f"Rejected due to {neg_text}{pos_text}. "
-                f"The risk profile does not meet the minimum threshold for lending."
+                f"The risk profile does not meet the minimum threshold for lending. "
+                f"Key negative factors sourced from financial analysis, web research, "
+                f"and regulatory data were deterministic in this decision."
             )
         elif decision == "refer":
             explanation = (

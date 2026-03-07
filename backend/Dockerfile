@@ -1,7 +1,11 @@
+# syntax=docker/dockerfile:1
 # ── Backend Dockerfile ─────────────────────────────────────
+# Uses BuildKit pip cache so rebuilds after code changes are fast.
+# Heavy ML dependencies (~800MB) are cached across builds.
+
 FROM python:3.11-slim
 
-# System dependencies for Tesseract, WeasyPrint, Docling/PDF processing
+# System dependencies for Tesseract, PDF processing
 RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr \
     tesseract-ocr-eng \
@@ -17,9 +21,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
+# ── Install Python dependencies (cached layer) ────────────
+# Copy only requirements first so pip install is cached
+# unless requirements.txt changes
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -r requirements.txt
 
+# ── Copy application code (changes often) ─────────────────
 COPY . .
 
 # Create required directories
